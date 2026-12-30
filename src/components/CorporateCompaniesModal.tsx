@@ -2,6 +2,9 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { Building2, Plus, Pencil, Trash2, X, Loader2, Check, AlertCircle } from 'lucide-react';
 import type { CorporateCompany, CorporateDiscRate } from '../types/finance';
 import type { CorporateCompanyPayload } from '../lib/firestoreService';
+import { getActiveHolidayTheme } from '../lib/holidayTheme';
+import { getHolidayTitleFontClass } from '../lib/mascotAssets';
+import { TikiMascotSvg } from './TikiMascotSvg';
 
 interface CorporateCompaniesModalProps {
   open: boolean;
@@ -42,6 +45,9 @@ export function CorporateCompaniesModal({
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const holidayTheme = getActiveHolidayTheme();
+  const titleFontClass = getHolidayTitleFontClass(holidayTheme);
+  const isHoliday = holidayTheme.isHoliday !== false;
 
   useEffect(() => {
     if (open) {
@@ -130,31 +136,55 @@ export function CorporateCompaniesModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4 no-print">
-      <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-4xl max-h-[90vh] flex flex-col overflow-hidden">
+    <div className="fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-[2px] flex items-center justify-center p-4 no-print">
+      <div
+        className={`tiki-enter-corporate bg-white rounded-2xl border border-slate-200/80 shadow-2xl w-full max-w-4xl max-h-[90vh] flex flex-col overflow-hidden ${holidayTheme.loginCardBorderClass}`}
+      >
+        <div
+          className="h-1.5 w-full shrink-0"
+          style={{ background: holidayTheme.accentGradientStyle }}
+        />
         {/* Header */}
-        <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-3 bg-slate-50/70">
+        <div
+          className={`px-6 py-4 border-b border-white/15 flex items-center justify-between gap-3 text-white ${
+            isHoliday ? 'tiki-gradient-flow' : ''
+          } ${holidayTheme.bannerBgClass}`}
+        >
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-9 h-9 rounded-lg bg-[#002B7F] text-white flex items-center justify-center shrink-0">
+            <div className="w-9 h-9 rounded-lg bg-white/15 border border-white/20 text-white flex items-center justify-center shrink-0">
               <Building2 className="w-4.5 h-4.5" />
             </div>
             <div className="min-w-0">
-              <h3 className="text-base font-bold text-slate-900 truncate">
-                Daftar & Registrasi Perusahaan Corporate
-              </h3>
-              <p className="text-xs text-slate-500 truncate">
-                Data ini digunakan otomatis pada pilihan input harian, Surat Tagihan, Invoice & Attachment
+              <div className="flex items-center gap-2 flex-wrap">
+                <h3 className={`text-base font-bold truncate ${titleFontClass}`}>
+                  Daftar &amp; Registrasi Perusahaan Corporate
+                </h3>
+                <span className={`hidden sm:inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold ${holidayTheme.badgeClass}`}>
+                  {holidayTheme.sidebarChip}
+                </span>
+              </div>
+              <p className={`text-[11px] truncate ${holidayTheme.subtitleClass}`}>
+                Data ini digunakan pada pilihan input harian, Surat Tagihan &amp; Invoice
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-2 rounded-lg text-slate-500 hover:bg-slate-200/70 hover:text-slate-800 cursor-pointer"
-            aria-label="Tutup modal"
-          >
-            <X className="w-4.5 h-4.5" />
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <TikiMascotSvg
+              theme={holidayTheme}
+              route="corporate"
+              slot="footer"
+              size="xs"
+              className="hidden sm:block w-10 h-10 -my-1 tiki-mascot-bob"
+            />
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-2 rounded-lg text-white/85 hover:bg-white/15 cursor-pointer"
+              aria-label="Tutup modal"
+            >
+              <X className="w-4.5 h-4.5" />
+            </button>
+          </div>
         </div>
 
         {/* Body */}
@@ -306,7 +336,7 @@ export function CorporateCompaniesModal({
               <button
                 type="submit"
                 disabled={saving}
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-[#0040C0] hover:bg-[#002B7F] text-white disabled:opacity-60 cursor-pointer"
+                className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg hover:brightness-110 text-white disabled:opacity-60 cursor-pointer ${holidayTheme.loginTabActiveClass}`}
               >
                 {saving ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -329,7 +359,7 @@ export function CorporateCompaniesModal({
               <div className="overflow-x-auto">
                 <table className="w-full min-w-[620px] text-xs border-collapse">
                   <thead>
-                    <tr className="bg-[#002B7F] text-white font-semibold">
+                    <tr className={`text-white font-semibold ${holidayTheme.bannerBgClass}`}>
                       <th className="text-left px-3 py-2 border-r border-white/15">Nama Perusahaan</th>
                       <th className="text-left px-3 py-2 border-r border-white/15 w-[130px]">Customer ID</th>
                       <th className="text-left px-3 py-2 border-r border-white/15">Alamat</th>
@@ -404,11 +434,17 @@ export function CorporateCompaniesModal({
         </div>
 
         {/* Footer */}
-        <div className="px-6 py-3.5 border-t border-slate-200 bg-slate-50 flex justify-end">
+        <div
+          className="px-6 py-3.5 border-t border-slate-200 flex items-center justify-between gap-3"
+          style={{ background: `linear-gradient(90deg, ${holidayTheme.palette.light}80 0%, #F8FAFC 100%)` }}
+        >
+          <span className="text-[11px] text-slate-500">
+            {holidayTheme.sidebarChip} · PT. TIKI IRHANA BERKAH
+          </span>
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-2 text-xs font-semibold rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 cursor-pointer"
+            className={`px-4 py-2 text-xs font-semibold rounded-lg hover:brightness-110 text-white cursor-pointer ${holidayTheme.loginTabActiveClass}`}
           >
             Selesai
           </button>

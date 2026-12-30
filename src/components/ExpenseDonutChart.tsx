@@ -113,7 +113,7 @@ export function ExpenseDonutChart({
                     Porsi
                   </th>
                   <th className="text-right px-2.5 py-1.5 w-[38%]">
-                    Nominal (Rp)
+                    Nominal
                   </th>
                 </tr>
               </thead>
@@ -131,9 +131,6 @@ export function ExpenseDonutChart({
                           />
                           <span className="font-medium text-slate-800 truncate" title={item.name}>
                             {item.name}
-                          </span>
-                          <span className="text-[10px] text-slate-400 shrink-0 tabular-nums">
-                            ({item.count})
                           </span>
                         </div>
                       </td>

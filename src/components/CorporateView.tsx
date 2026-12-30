@@ -22,7 +22,11 @@ import {
   FileText,
   ArrowRight,
   PackageCheck,
+  ScanBarcode,
+  RotateCcw,
+  X,
 } from 'lucide-react';
+import { KpiCard } from './KpiCard';
 import {
   DAILY_MENU_ID,
   DEFAULT_BRANCH,
@@ -35,7 +39,8 @@ import {
 } from '../types/finance';
 import {
   formatDateID,
-  formatDateTimeID,
+  formatDateTimeWithTzID,
+  formatRestoredBadgeID,
   formatRupiah,
   getTodayISO,
 } from '../lib/formatters';
@@ -43,7 +48,6 @@ import { isCorporateTransaction } from '../lib/tikikuBreakdown';
 import { downloadCorporateReportAsJpg } from '../lib/summaryReportJpg';
 import {
   downloadAllCorporateBillingDocs,
-  downloadInvoiceAttachmentXlsx,
   downloadInvoiceCorporateXlsx,
   downloadSuratTagihanDocx,
 } from '../lib/corporateDocs';
@@ -51,8 +55,18 @@ import type {
   CorporateCompanyPayload,
   TransactionInputPayload,
 } from '../lib/firestoreService';
+import {
+  computeCorpCharge,
+  extractCorpExtra,
+  formatCorpDocNumbers,
+  getSuggestedDocSeq,
+  recordUsedDocSeq,
+} from '../lib/corpExtra';
 import { CorporateCompaniesModal } from './CorporateCompaniesModal';
+import { BarcodeSvg } from './BarcodeSvg';
 import { RupiahCell } from './RupiahCell';
+import { getActiveHolidayTheme } from '../lib/holidayTheme';
+import { getHolidayTitleFontClass } from '../lib/mascotAssets';
 
 interface CorporateViewProps {
   selectedYear: number;
@@ -82,12 +96,17 @@ interface CorpDraft {
   description: string;
   companyId: string;
   resi: string;
+  refNo: string;
+  puNo: string;
   recipient: string;
   destination: string;
   serviceType: string;
   weightKg: string;
   pcs: string;
   grossCost: string;
+  surcharge: string;
+  packing: string;
+  insurance: string;
   discRate: CorporateDiscRate;
 }
 
@@ -116,12 +135,16 @@ function formatInputDigits(str: string): string {
   return num > 0 ? num.toLocaleString('id-ID') : '';
 }
 
-function computeDiscAmounts(grossCost: number, rate: CorporateDiscRate) {
-  const gross = Math.max(0, Math.round(grossCost));
-  const disc5 = rate === '5' ? Math.round(gross * 0.05) : 0;
-  const disc10 = rate === '10' ? Math.round(gross * 0.1) : 0;
-  const net = Math.max(0, gross - disc5 - disc10);
-  return { gross, disc5, disc10, net };
+function formatSlashShort(iso: string): string {
+  if (!iso || iso.length < 10) return iso;
+  const [y, m, d] = iso.slice(0, 10).split('-');
+  return `${d}/${m}/${y}`;
+}
+
+function parsePrintDate(iso: string): Date {
+  if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return new Date();
+  const [y, m, d] = iso.split('-').map(Number);
+  return new Date(y, (m || 1) - 1, d || 1);
 }
 
 function inferDiscRate(tx: FinancialTransaction): CorporateDiscRate {
@@ -131,21 +154,30 @@ function inferDiscRate(tx: FinancialTransaction): CorporateDiscRate {
 }
 
 function toDraft(tx: FinancialTransaction): CorpDraft {
+  const extra = extractCorpExtra(tx);
   const gross =
     tx.grossCost !== undefined && tx.grossCost > 0
       ? tx.grossCost
-      : tx.amount + (tx.disc5 || 0) + (tx.disc10 || 0);
+      : Math.max(
+          0,
+          tx.amount + (tx.disc5 || 0) + (tx.disc10 || 0) - extra.surcharge - extra.packing - extra.insurance
+        );
   return {
     date: tx.date,
     description: tx.description,
     companyId: tx.companyId || '',
     resi: tx.resi || tx.referenceNo || '',
-    recipient: tx.recipient || tx.notes || '',
+    refNo: extra.refNo,
+    puNo: extra.puNo,
+    recipient: tx.recipient || '',
     destination: tx.destination || '',
     serviceType: tx.serviceType || 'REG',
     weightKg: tx.weightKg !== undefined && tx.weightKg > 0 ? String(tx.weightKg) : '1',
     pcs: tx.pcs !== undefined && tx.pcs > 0 ? String(tx.pcs) : '1',
     grossCost: String(Math.round(gross)),
+    surcharge: extra.surcharge > 0 ? String(extra.surcharge) : '',
+    packing: extra.packing > 0 ? String(extra.packing) : '',
+    insurance: extra.insurance > 0 ? String(extra.insurance) : '',
     discRate: inferDiscRate(tx),
   };
 }
@@ -169,6 +201,8 @@ export function CorporateView({
   onDeleteRow,
   onUpdateStatus,
 }: CorporateViewProps) {
+  const holidayTheme = useMemo(() => getActiveHolidayTheme(), []);
+  const titleFontClass = getHolidayTitleFontClass(holidayTheme);
   const [viewMode, setViewMode] = useState<ViewMode>('daily');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [monthFilter, setMonthFilter] = useState<number>(0); // 0 = all months
@@ -179,10 +213,17 @@ export function CorporateView({
   const [companyModalOpen, setCompanyModalOpen] = useState(false);
   const [companyModalMode, setCompanyModalMode] = useState<'list' | 'new'>('list');
 
-  // Billing export panel state
+  // Billing export panel state (with date/sequence template & real Code 128 barcode preview)
   const [billingCompanyKey, setBillingCompanyKey] = useState<string>('');
   const [billingMonth, setBillingMonth] = useState<number>(selectedMonth);
-  const [exportingDoc, setExportingDoc] = useState<'all' | 'surat' | 'invoice' | 'attachment' | 'jpg' | null>(null);
+  const [docPrintDateISO, setDocPrintDateISO] = useState<string>(getTodayISO());
+  const [docSeq, setDocSeq] = useState<number>(() => getSuggestedDocSeq(new Date()));
+  const [customInvNo, setCustomInvNo] = useState<string>('');
+  const [customRecNo, setCustomRecNo] = useState<string>('');
+  const [customLetterNo, setCustomLetterNo] = useState<string>('');
+  const [showBarcodePreview, setShowBarcodePreview] = useState(true);
+  const [barcodePrintModalOpen, setBarcodePrintModalOpen] = useState(false);
+  const [exportingDoc, setExportingDoc] = useState<'all' | 'surat' | 'invoice' | 'jpg' | null>(null);
 
   // Draft editing state
   const [drafts, setDrafts] = useState<Record<string, CorpDraft>>({});
@@ -193,22 +234,47 @@ export function CorporateView({
   const [confirmDeleteTx, setConfirmDeleteTx] = useState<FinancialTransaction | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
-  // Add new corporate shipment row (Per Hari)
+  // Add new corporate shipment row (Per Hari — fields needed for Surat Tagihan & Invoice)
   const [newCompanyName, setNewCompanyName] = useState('');
   const [newCompanyId, setNewCompanyId] = useState('');
   const [newResi, setNewResi] = useState('');
+  const [newRefNo, setNewRefNo] = useState('');
+  const [newPuNo, setNewPuNo] = useState('');
   const [newRecipient, setNewRecipient] = useState('');
   const [newDestination, setNewDestination] = useState('PLW01.00');
   const [newServiceType, setNewServiceType] = useState<string>('REG');
   const [newWeightKg, setNewWeightKg] = useState('1');
   const [newPcs, setNewPcs] = useState('1');
   const [newGrossCost, setNewGrossCost] = useState('');
+  const [newSurcharge, setNewSurcharge] = useState('');
+  const [newPacking, setNewPacking] = useState('');
+  const [newInsurance, setNewInsurance] = useState('');
   const [newDiscRate, setNewDiscRate] = useState<CorporateDiscRate>('none');
   const [addingNew, setAddingNew] = useState(false);
 
   useEffect(() => {
     setBillingMonth(selectedMonth);
   }, [selectedMonth]);
+
+  // Refresh suggested sequence when print date month/year changes
+  useEffect(() => {
+    const dt = parsePrintDate(docPrintDateISO);
+    setDocSeq(getSuggestedDocSeq(dt));
+    setCustomInvNo('');
+    setCustomRecNo('');
+    setCustomLetterNo('');
+  }, [docPrintDateISO.slice(0, 7)]);
+
+  const activeDocNumbers = useMemo(() => {
+    const dt = parsePrintDate(docPrintDateISO);
+    const base = formatCorpDocNumbers(dt, docSeq, billingMonth);
+    return {
+      invNo: customInvNo.trim() || base.invNo,
+      recNo: customRecNo.trim() || base.recNo,
+      letterNo: customLetterNo.trim() || base.letterNo,
+      base,
+    };
+  }, [docPrintDateISO, docSeq, billingMonth, customInvNo, customRecNo, customLetterNo]);
 
   const yearCorporateTxs = useMemo(() => {
     return transactions
@@ -332,15 +398,33 @@ export function CorporateView({
     let unpaid = 0;
     let count = 0;
     let pcs = 0;
+    let weightKg = 0;
+    let shipment = 0;
+    let surcharge = 0;
+    let packing = 0;
+    let insurance = 0;
+    let disc = 0;
     for (const tx of yearCorporateTxs) {
       if (tx.date !== selectedDate) continue;
+      const extra = extractCorpExtra(tx);
+      const txDisc = (tx.disc5 || 0) + (tx.disc10 || 0);
+      const txShipment =
+        tx.grossCost !== undefined && tx.grossCost > 0
+          ? tx.grossCost
+          : Math.max(0, tx.amount + txDisc - extra.surcharge - extra.packing - extra.insurance);
       total += tx.amount;
       count += 1;
       pcs += tx.pcs !== undefined && tx.pcs > 0 ? tx.pcs : 1;
+      weightKg += tx.weightKg !== undefined && tx.weightKg > 0 ? tx.weightKg : 1;
+      shipment += txShipment;
+      surcharge += extra.surcharge;
+      packing += extra.packing;
+      insurance += extra.insurance;
+      disc += txDisc;
       if (tx.status === 'terverifikasi') paid += tx.amount;
       else unpaid += tx.amount;
     }
-    return { total, paid, unpaid, count, pcs };
+    return { total, paid, unpaid, count, pcs, weightKg, shipment, surcharge, packing, insurance, disc };
   }, [yearCorporateTxs, selectedDate]);
 
   const allFilteredRows = useMemo(() => {
@@ -458,14 +542,15 @@ export function CorporateView({
       : [];
     const total = txs.reduce((s, tx) => s + tx.amount, 0);
     const pcs = txs.reduce((s, tx) => s + (tx.pcs && tx.pcs > 0 ? tx.pcs : 1), 0);
-    const gross = txs.reduce(
-      (s, tx) =>
-        s +
-        (tx.grossCost && tx.grossCost > 0
+    const gross = txs.reduce((s, tx) => {
+      const extra = extractCorpExtra(tx);
+      const txDisc = (tx.disc5 || 0) + (tx.disc10 || 0);
+      const baseShipment =
+        tx.grossCost && tx.grossCost > 0
           ? tx.grossCost
-          : tx.amount + (tx.disc5 || 0) + (tx.disc10 || 0)),
-      0
-    );
+          : Math.max(0, tx.amount + txDisc - extra.surcharge - extra.packing - extra.insurance);
+      return s + baseShipment + extra.surcharge + extra.packing + extra.insurance;
+    }, 0);
     const disc = txs.reduce((s, tx) => s + (tx.disc5 || 0) + (tx.disc10 || 0), 0);
     return {
       option,
@@ -493,19 +578,28 @@ export function CorporateView({
 
   const handleAddShipment = async () => {
     const cleanCompany = newCompanyName.trim().toUpperCase();
-    const grossVal = parseDigits(newGrossCost);
+    const shipmentVal = parseDigits(newGrossCost);
+    const surchargeVal = parseDigits(newSurcharge);
+    const packingVal = parseDigits(newPacking);
+    const insuranceVal = parseDigits(newInsurance);
     if (!cleanCompany) {
       setErrorMsg('Pilih atau daftarkan nama perusahaan terlebih dahulu.');
       return;
     }
-    if (grossVal <= 0) {
-      setErrorMsg('Isi nominal Biaya (Rp) lebih dari 0.');
+    if (shipmentVal <= 0 && surchargeVal <= 0 && packingVal <= 0 && insuranceVal <= 0) {
+      setErrorMsg('Isi nominal Shipment (Rp) lebih dari 0.');
       return;
     }
 
-    const { gross, disc5, disc10, net } = computeDiscAmounts(grossVal, newDiscRate);
-    if (net <= 0) {
-      setErrorMsg('Total bersih setelah diskon harus lebih dari 0.');
+    const calc = computeCorpCharge({
+      shipment: shipmentVal,
+      surcharge: surchargeVal,
+      packing: packingVal,
+      insurance: insuranceVal,
+      discRate: newDiscRate,
+    });
+    if (calc.totalCharge <= 0) {
+      setErrorMsg('Total Charge harus lebih dari 0.');
       return;
     }
 
@@ -513,6 +607,8 @@ export function CorporateView({
     setErrorMsg(null);
     try {
       const cleanResi = newResi.trim();
+      const cleanRefNo = newRefNo.trim();
+      const cleanPuNo = newPuNo.trim();
       const cleanRecipient = newRecipient.trim().toUpperCase();
       await onCreateRow({
         menuId: DAILY_MENU_ID,
@@ -521,27 +617,37 @@ export function CorporateView({
         referenceNo: cleanResi,
         category: 'Pengiriman Corporate',
         description: cleanCompany,
-        amount: net,
+        amount: calc.totalCharge,
         branch: defaultBranch || DEFAULT_BRANCH,
         paymentMethod: 'Tempo Korporat',
         status: 'pending',
         notes: cleanRecipient,
         companyId: newCompanyId,
         resi: cleanResi,
+        refNo: cleanRefNo,
+        puNo: cleanPuNo,
         recipient: cleanRecipient,
         destination: newDestination.trim().toUpperCase(),
         serviceType: newServiceType.toUpperCase(),
         weightKg: parseWeight(newWeightKg),
         pcs: Math.max(1, parseDigits(newPcs) || 1),
-        grossCost: gross,
-        disc5,
-        disc10,
+        grossCost: calc.shipment,
+        surcharge: calc.surcharge,
+        packing: calc.packing,
+        insurance: calc.insurance,
+        disc5: calc.disc5,
+        disc10: calc.disc10,
       });
       setNewResi('');
+      setNewRefNo('');
+      setNewPuNo('');
       setNewRecipient('');
       setNewWeightKg('1');
       setNewPcs('1');
       setNewGrossCost('');
+      setNewSurcharge('');
+      setNewPacking('');
+      setNewInsurance('');
     } catch {
       setErrorMsg('Gagal menyimpan pengiriman corporate. Periksa koneksi Anda.');
     } finally {
@@ -564,29 +670,48 @@ export function CorporateView({
     const d = override ? { ...base, ...override } : base;
 
     const cleanCompany = d.description.trim().toUpperCase();
-    const grossVal = parseDigits(d.grossCost);
-    if (!cleanCompany || grossVal <= 0) return;
+    const shipmentVal = parseDigits(d.grossCost);
+    const surchargeVal = parseDigits(d.surcharge);
+    const packingVal = parseDigits(d.packing);
+    const insuranceVal = parseDigits(d.insurance);
+    if (!cleanCompany || (shipmentVal <= 0 && surchargeVal <= 0 && packingVal <= 0 && insuranceVal <= 0)) {
+      return;
+    }
 
-    const { gross, disc5, disc10, net } = computeDiscAmounts(grossVal, d.discRate);
+    const calc = computeCorpCharge({
+      shipment: shipmentVal,
+      surcharge: surchargeVal,
+      packing: packingVal,
+      insurance: insuranceVal,
+      discRate: d.discRate,
+    });
     const weightVal = parseWeight(d.weightKg);
     const pcsVal = Math.max(1, parseDigits(d.pcs) || 1);
     const cleanResi = d.resi.trim();
+    const cleanRefNo = d.refNo.trim();
+    const cleanPuNo = d.puNo.trim();
     const cleanRecipient = d.recipient.trim().toUpperCase();
     const cleanDest = d.destination.trim().toUpperCase();
     const cleanSvc = d.serviceType.trim().toUpperCase();
 
+    const prevExtra = extractCorpExtra(tx);
     const unchanged =
       d.date === tx.date &&
       cleanCompany === tx.description.trim().toUpperCase() &&
-      net === tx.amount &&
+      calc.totalCharge === tx.amount &&
       cleanResi === (tx.resi || tx.referenceNo || '') &&
-      cleanRecipient === (tx.recipient || tx.notes || '') &&
+      cleanRefNo === prevExtra.refNo &&
+      cleanPuNo === prevExtra.puNo &&
+      cleanRecipient === (tx.recipient || '') &&
       cleanDest === (tx.destination || '') &&
       cleanSvc === (tx.serviceType || 'REG') &&
       weightVal === (tx.weightKg ?? 1) &&
       pcsVal === (tx.pcs ?? 1) &&
-      disc5 === (tx.disc5 ?? 0) &&
-      disc10 === (tx.disc10 ?? 0);
+      calc.surcharge === prevExtra.surcharge &&
+      calc.packing === prevExtra.packing &&
+      calc.insurance === prevExtra.insurance &&
+      calc.disc5 === (tx.disc5 ?? 0) &&
+      calc.disc10 === (tx.disc10 ?? 0);
 
     if (unchanged) return;
 
@@ -600,21 +725,26 @@ export function CorporateView({
         referenceNo: cleanResi,
         category: 'Pengiriman Corporate',
         description: cleanCompany,
-        amount: net,
+        amount: calc.totalCharge,
         branch: tx.branch || defaultBranch || DEFAULT_BRANCH,
         paymentMethod: 'Tempo Korporat',
         status: tx.status,
         notes: cleanRecipient,
         companyId: d.companyId || tx.companyId || '',
         resi: cleanResi,
+        refNo: cleanRefNo,
+        puNo: cleanPuNo,
         recipient: cleanRecipient,
         destination: cleanDest,
         serviceType: cleanSvc,
         weightKg: weightVal,
         pcs: pcsVal,
-        grossCost: gross,
-        disc5,
-        disc10,
+        grossCost: calc.shipment,
+        surcharge: calc.surcharge,
+        packing: calc.packing,
+        insurance: calc.insurance,
+        disc5: calc.disc5,
+        disc10: calc.disc10,
       });
       setSavedId(tx.id);
       window.setTimeout(() => {
@@ -657,7 +787,7 @@ export function CorporateView({
   };
 
   const handleExportBillingDoc = async (
-    kind: 'all' | 'surat' | 'invoice' | 'attachment',
+    kind: 'all' | 'surat' | 'invoice',
     overrideCompanyKey?: string
   ) => {
     const key = overrideCompanyKey || billingCompanyKey;
@@ -680,12 +810,17 @@ export function CorporateView({
       contractNo: '-',
     };
 
+    const printDate = parsePrintDate(docPrintDateISO);
     const payload = {
       company: companyInfo,
       year: selectedYear,
       month: billingMonth,
       transactions: companyTxs,
-      letterDate: new Date(),
+      letterDate: printDate,
+      docSeq,
+      customInvNo: activeDocNumbers.invNo,
+      customRecNo: activeDocNumbers.recNo,
+      customLetterNo: activeDocNumbers.letterNo,
     };
 
     setExportingDoc(kind);
@@ -694,17 +829,19 @@ export function CorporateView({
       if (kind === 'all') {
         await downloadAllCorporateBillingDocs(payload);
         showNotice(
-          `3 file tagihan (${opt.name} · ${MONTH_NAMES_ID[billingMonth - 1]} ${selectedYear}) berhasil diunduh.`
+          `2 file tagihan (${activeDocNumbers.invNo} · ${opt.name}) berhasil diunduh dengan barcode scannable.`
         );
       } else if (kind === 'surat') {
         const f = await downloadSuratTagihanDocx(payload);
         showNotice(`Word berhasil diunduh: ${f}`);
-      } else if (kind === 'invoice') {
-        const f = await downloadInvoiceCorporateXlsx(payload);
-        showNotice(`Excel Invoice berhasil diunduh: ${f}`);
       } else {
-        const f = await downloadInvoiceAttachmentXlsx(payload);
-        showNotice(`Excel Attachment berhasil diunduh: ${f}`);
+        const f = await downloadInvoiceCorporateXlsx(payload);
+        showNotice(`Excel Invoice (${activeDocNumbers.invNo}) berhasil diunduh.`);
+      }
+      // Auto-advance sequence counter after successful billing export
+      if (!customInvNo.trim() && !customRecNo.trim()) {
+        recordUsedDocSeq(printDate, docSeq);
+        setDocSeq((prev) => Math.min(9999, prev + 1));
       }
     } catch {
       setErrorMsg('Gagal membuat dokumen tagihan. Silakan coba lagi.');
@@ -718,8 +855,19 @@ export function CorporateView({
     setErrorMsg(null);
     try {
       const targetRows = viewMode === 'daily' ? dailyTxs : allFilteredRows;
+      const nowD = new Date();
+      const themeDateISO =
+        viewMode === 'daily'
+          ? selectedDate
+          : monthFilter > 0 &&
+              !(selectedYear === nowD.getFullYear() && monthFilter === nowD.getMonth() + 1)
+            ? `${selectedYear}-${String(monthFilter).padStart(2, '0')}-15`
+            : selectedYear !== nowD.getFullYear()
+              ? `${selectedYear}-06-15`
+              : undefined;
       await downloadCorporateReportAsJpg({
         year: selectedYear,
+        themeDateISO,
         filterLabel:
           viewMode === 'daily'
             ? `Harian (${formatDateID(selectedDate)})`
@@ -730,8 +878,12 @@ export function CorporateView({
           description: `${tx.description}${tx.resi ? ` · ${tx.resi}` : ''}`,
           amount: tx.amount,
           isPaid: tx.status === 'terverifikasi',
-          notes: [tx.recipient, tx.destination, tx.serviceType].filter(Boolean).join(' · ') || tx.notes || '',
-          updatedLabel: formatDateTimeID(tx.updatedAt || tx.createdAt),
+          notes: tx.notes || '',
+          updatedLabel: formatDateTimeWithTzID(
+            tx.updatedAt || tx.createdAt,
+            tx.updatedTzId,
+            tx.updatedTz
+          ),
         })),
         totalAmount: targetRows.reduce((s, r) => s + r.amount, 0),
         paidAmount: targetRows
@@ -741,7 +893,11 @@ export function CorporateView({
           .filter((r) => r.status !== 'terverifikasi')
           .reduce((s, r) => s + r.amount, 0),
         latestUpdateLabel: yearSummary.latestTx
-          ? formatDateTimeID(yearSummary.latestTx.updatedAt || yearSummary.latestTx.createdAt)
+          ? formatDateTimeWithTzID(
+              yearSummary.latestTx.updatedAt || yearSummary.latestTx.createdAt,
+              yearSummary.latestTx.updatedTzId,
+              yearSummary.latestTx.updatedTz
+            )
           : '',
         latestUpdatedBy: yearSummary.latestTx
           ? yearSummary.latestTx.updatedByName || yearSummary.latestTx.createdByName
@@ -760,7 +916,13 @@ export function CorporateView({
     }
   };
 
-  const newPreview = computeDiscAmounts(parseDigits(newGrossCost), newDiscRate);
+  const newPreview = computeCorpCharge({
+    shipment: parseDigits(newGrossCost),
+    surcharge: parseDigits(newSurcharge),
+    packing: parseDigits(newPacking),
+    insurance: parseDigits(newInsurance),
+    discRate: newDiscRate,
+  });
 
   const renderStatusButton = (tx: FinancialTransaction) => {
     const isPaid = tx.status === 'terverifikasi';
@@ -794,13 +956,19 @@ export function CorporateView({
     );
   };
 
-  const renderShipmentRows = (rows: FinancialTransaction[], showDateCol: boolean) =>
+  const renderShipmentRows = (rows: FinancialTransaction[]) =>
     rows.map((tx, idx) => {
       const d = drafts[tx.id] || toDraft(tx);
       const isPaid = tx.status === 'terverifikasi';
       const canEdit = isAdmin || !isPaid;
       const canDelete = isAdmin || (!isPaid && tx.createdBy === currentUserId);
-      const calc = computeDiscAmounts(parseDigits(d.grossCost), d.discRate);
+      const calc = computeCorpCharge({
+        shipment: parseDigits(d.grossCost),
+        surcharge: parseDigits(d.surcharge),
+        packing: parseDigits(d.packing),
+        insurance: parseDigits(d.insurance),
+        discRate: d.discRate,
+      });
 
       return (
         <tr
@@ -812,12 +980,7 @@ export function CorporateView({
           <td className="px-2 py-1.5 text-center font-mono text-[11px] text-slate-500 border-r border-slate-100">
             {idx + 1}
           </td>
-          {showDateCol && (
-            <td className="px-2 py-1.5 text-[11px] font-mono text-slate-700 border-r border-slate-100 whitespace-nowrap">
-              {formatDateID(tx.date)}
-            </td>
-          )}
-          <td className="px-2 py-1.5 border-r border-slate-100">
+          <td className="px-1.5 py-1.5 border-r border-slate-100">
             {canEdit ? (
               <select
                 value={d.description}
@@ -855,6 +1018,14 @@ export function CorporateView({
                 {d.description}
               </span>
             )}
+            {(() => {
+              const restoredLabel = formatRestoredBadgeID(tx);
+              return restoredLabel ? (
+                <div className="px-1 pt-0.5 text-[9.5px] font-medium text-emerald-700 leading-tight truncate" title={restoredLabel}>
+                  {restoredLabel}
+                </div>
+              ) : null;
+            })()}
           </td>
           <td className="px-1.5 py-1.5 border-r border-slate-100">
             {canEdit ? (
@@ -864,87 +1035,17 @@ export function CorporateView({
                 onChange={(e) => updateDraft(tx.id, { resi: e.target.value })}
                 onBlur={() => void commitRow(tx)}
                 onKeyDown={(e) => onEnterKey(e, () => void commitRow(tx))}
-                placeholder="No. resi"
+                placeholder="Tranck No"
                 className="w-full px-1.5 py-1 text-[11px] font-mono text-slate-800 bg-transparent border border-transparent hover:border-slate-300 focus:border-[#0040C0] focus:bg-white rounded focus:outline-none"
               />
             ) : (
               <span className="text-[11px] font-mono text-slate-700 px-1">{d.resi || '—'}</span>
             )}
           </td>
-          <td className="px-1.5 py-1.5 border-r border-slate-100">
-            {canEdit ? (
-              <input
-                type="text"
-                value={d.recipient}
-                onChange={(e) => updateDraft(tx.id, { recipient: e.target.value })}
-                onBlur={() => void commitRow(tx)}
-                onKeyDown={(e) => onEnterKey(e, () => void commitRow(tx))}
-                placeholder="Nama penerima"
-                className="w-full px-1.5 py-1 text-[11px] text-slate-800 bg-transparent border border-transparent hover:border-slate-300 focus:border-[#0040C0] focus:bg-white rounded focus:outline-none uppercase"
-              />
-            ) : (
-              <span className="text-[11px] text-slate-700 px-1 truncate block">
-                {d.recipient || '—'}
-              </span>
-            )}
+          <td className="px-2 py-1.5 text-[11px] font-mono text-slate-700 border-r border-slate-100 whitespace-nowrap text-center">
+            {formatSlashShort(tx.date)}
           </td>
           <td className="px-1.5 py-1.5 border-r border-slate-100">
-            {canEdit ? (
-              <input
-                type="text"
-                value={d.destination}
-                onChange={(e) => updateDraft(tx.id, { destination: e.target.value })}
-                onBlur={() => void commitRow(tx)}
-                onKeyDown={(e) => onEnterKey(e, () => void commitRow(tx))}
-                placeholder="PLW01.00"
-                className="w-full px-1.5 py-1 text-[11px] font-mono uppercase text-slate-800 bg-transparent border border-transparent hover:border-slate-300 focus:border-[#0040C0] focus:bg-white rounded focus:outline-none text-center"
-              />
-            ) : (
-              <span className="text-[11px] font-mono text-slate-700 block text-center">
-                {d.destination || '—'}
-              </span>
-            )}
-          </td>
-          <td className="px-1 py-1.5 border-r border-slate-100">
-            {canEdit ? (
-              <select
-                value={d.serviceType}
-                onChange={(e) => {
-                  updateDraft(tx.id, { serviceType: e.target.value });
-                  void commitRow(tx, { serviceType: e.target.value });
-                }}
-                className="w-full px-1 py-1 text-[11px] font-semibold text-slate-800 bg-transparent border border-transparent hover:border-slate-300 focus:border-[#0040C0] focus:bg-white rounded focus:outline-none cursor-pointer text-center"
-              >
-                {TIKI_SERVICE_OPTIONS.map((svc) => (
-                  <option key={svc} value={svc}>
-                    {svc}
-                  </option>
-                ))}
-              </select>
-            ) : (
-              <span className="text-[11px] font-semibold text-slate-700 block text-center">
-                {d.serviceType || 'REG'}
-              </span>
-            )}
-          </td>
-          <td className="px-1 py-1.5 border-r border-slate-100">
-            {canEdit ? (
-              <input
-                type="text"
-                inputMode="decimal"
-                value={d.weightKg}
-                onChange={(e) => updateDraft(tx.id, { weightKg: e.target.value })}
-                onBlur={() => void commitRow(tx)}
-                onKeyDown={(e) => onEnterKey(e, () => void commitRow(tx))}
-                className="w-full px-1 py-1 text-[11px] font-mono text-center text-slate-800 bg-transparent border border-transparent hover:border-slate-300 focus:border-[#0040C0] focus:bg-white rounded focus:outline-none"
-              />
-            ) : (
-              <span className="text-[11px] font-mono text-center block text-slate-700">
-                {d.weightKg}
-              </span>
-            )}
-          </td>
-          <td className="px-1 py-1.5 border-r border-slate-100">
             {canEdit ? (
               <input
                 type="text"
@@ -953,6 +1054,7 @@ export function CorporateView({
                 onChange={(e) => updateDraft(tx.id, { pcs: e.target.value.replace(/[^\d]/g, '') })}
                 onBlur={() => void commitRow(tx)}
                 onKeyDown={(e) => onEnterKey(e, () => void commitRow(tx))}
+                aria-label="Pcs"
                 className="w-full px-1 py-1 text-[11px] font-mono text-center text-slate-800 bg-transparent border border-transparent hover:border-slate-300 focus:border-[#0040C0] focus:bg-white rounded focus:outline-none"
               />
             ) : (
@@ -961,7 +1063,7 @@ export function CorporateView({
               </span>
             )}
           </td>
-          <td className="px-1.5 py-1.5 border-r border-slate-100">
+          <td className="px-2 py-1.5 border-r border-slate-100">
             {canEdit ? (
               <input
                 type="text"
@@ -970,15 +1072,17 @@ export function CorporateView({
                 onChange={(e) => updateDraft(tx.id, { grossCost: e.target.value })}
                 onBlur={() => void commitRow(tx)}
                 onKeyDown={(e) => onEnterKey(e, () => void commitRow(tx))}
+                placeholder="0"
+                aria-label="Tarif / Biaya"
                 className="w-full px-1.5 py-1 text-[11px] font-mono text-right text-slate-800 bg-transparent border border-transparent hover:border-slate-300 focus:border-[#0040C0] focus:bg-white rounded focus:outline-none tabular-nums"
               />
             ) : (
               <div className="text-[11px] text-slate-700">
-                <RupiahCell value={calc.gross} />
+                <RupiahCell value={calc.shipment} />
               </div>
             )}
           </td>
-          <td className="px-1 py-1.5 border-r border-slate-100 text-center">
+          <td className="px-1.5 py-1.5 border-r border-slate-100 text-center">
             {canEdit ? (
               <select
                 value={d.discRate}
@@ -987,14 +1091,15 @@ export function CorporateView({
                   updateDraft(tx.id, { discRate: rate });
                   void commitRow(tx, { discRate: rate });
                 }}
-                className="w-full px-0.5 py-1 text-[10px] font-semibold text-slate-700 bg-transparent border border-transparent hover:border-slate-300 focus:border-[#0040C0] focus:bg-white rounded focus:outline-none cursor-pointer text-center"
+                aria-label="Disc"
+                className="w-full px-0.5 py-1 text-[11px] font-semibold text-slate-700 bg-transparent border border-transparent hover:border-slate-300 focus:border-[#0040C0] focus:bg-white rounded focus:outline-none cursor-pointer text-center"
               >
                 <option value="none">0%</option>
                 <option value="5">5%</option>
                 <option value="10">10%</option>
               </select>
             ) : (
-              <span className="text-[10px] font-semibold text-slate-600">
+              <span className="text-[11px] font-semibold text-slate-600">
                 {d.discRate === 'none' ? '—' : `${d.discRate}%`}
               </span>
             )}
@@ -1004,7 +1109,7 @@ export function CorporateView({
               isPaid ? 'text-emerald-700' : 'text-amber-700'
             }`}
           >
-            <RupiahCell value={calc.net} />
+            <RupiahCell value={calc.totalCharge} />
           </td>
           <td className="px-1.5 py-1.5 border-r border-slate-100 text-center">
             {renderStatusButton(tx)}
@@ -1035,7 +1140,8 @@ export function CorporateView({
     });
 
   return (
-    <div className="space-y-4">
+    <Fragment>
+      <div className={barcodePrintModalOpen ? 'space-y-4 print:hidden' : 'space-y-4'}>
       {/* Header Control Bar */}
       <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col xl:flex-row xl:items-center xl:justify-between gap-4">
         <div className="space-y-1.5">
@@ -1068,15 +1174,23 @@ export function CorporateView({
             </button>
             <input
               type="date"
+              min="1990-01-01"
+              max={getTodayISO()}
               value={selectedDate}
-              onChange={(e) => e.target.value && onChangeDate(e.target.value)}
+              onChange={(e) => {
+                if (e.target.value && e.target.value <= getTodayISO()) onChangeDate(e.target.value);
+              }}
               aria-label="Pilih tanggal pengiriman corporate"
               className="px-2 py-1.5 text-xs font-semibold text-slate-800 bg-transparent focus:outline-none cursor-pointer"
             />
             <button
               type="button"
-              onClick={() => onChangeDate(shiftDateISO(selectedDate, 1))}
-              className="p-2 text-slate-600 hover:bg-slate-100 cursor-pointer"
+              disabled={selectedDate >= getTodayISO()}
+              onClick={() => {
+                const next = shiftDateISO(selectedDate, 1);
+                if (next <= getTodayISO()) onChangeDate(next);
+              }}
+              className="p-2 text-slate-600 hover:bg-slate-100 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
               aria-label="Hari berikutnya"
             >
               <ChevronRight className="w-3.5 h-3.5" />
@@ -1160,216 +1274,67 @@ export function CorporateView({
       {/* Contextual 4 KPI Cards */}
       {viewMode === 'daily' ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-          <div className="bg-amber-50/60 border border-amber-200 rounded-xl px-4 py-3.5">
-            <p className="text-xs font-medium text-amber-800">Tagihan Hari Ini</p>
-            <p className="text-lg font-bold font-mono tabular-nums text-amber-700 mt-1">
-              {formatRupiah(dailyTotals.total)}
-            </p>
-            <p className="text-[11px] text-amber-800/80 mt-0.5 tabular-nums">
-              {dailyTotals.count} resi · {dailyTotals.pcs} pcs
-            </p>
-          </div>
-          <div className="bg-white border border-red-200/80 rounded-xl px-4 py-3.5">
-            <p className="text-xs font-medium text-red-800">Belum Dibayar (Hari Ini)</p>
-            <p className="text-lg font-bold font-mono tabular-nums text-[#DC2626] mt-1">
-              {formatRupiah(dailyTotals.unpaid)}
-            </p>
-            <p className="text-[11px] text-slate-500 mt-0.5">Menunggu pelunasan invoice</p>
-          </div>
-          <div className="bg-white border border-emerald-200/80 rounded-xl px-4 py-3.5">
-            <p className="text-xs font-medium text-emerald-800">Sudah Dibayar (Hari Ini)</p>
-            <p className="text-lg font-bold font-mono tabular-nums text-emerald-700 mt-1">
-              {formatRupiah(dailyTotals.paid)}
-            </p>
-            <p className="text-[11px] text-slate-500 mt-0.5">
-              Otomatis masuk Pemasukan Bulanan & Tahunan
-            </p>
-          </div>
-          <div className="bg-white border border-slate-200 rounded-xl px-4 py-3.5">
-            <p className="text-xs font-medium text-slate-500">Total Tahun {selectedYear}</p>
-            <p className="text-lg font-bold font-mono tabular-nums text-[#002B7F] mt-1">
-              {formatRupiah(yearSummary.total)}
-            </p>
-            <p className="text-[11px] text-slate-400 mt-0.5 tabular-nums">
-              {yearSummary.count} pengiriman · Piutang: {formatRupiah(yearSummary.unpaid)}
-            </p>
-          </div>
+          <KpiCard
+            tone="amber"
+            label="Tagihan Corporate (Piutang)"
+            value={formatRupiah(dailyTotals.unpaid)}
+            sub={
+              dailyTotals.paid > 0
+                ? `Total: ${formatRupiah(dailyTotals.total)} · Lunas: ${formatRupiah(dailyTotals.paid)}`
+                : `${dailyTotals.count} resi · ${dailyTotals.pcs} pcs`
+            }
+          />
+          <KpiCard
+            tone="red"
+            label="Belum Dibayar (Hari Ini)"
+            value={formatRupiah(dailyTotals.unpaid)}
+            sub="Menunggu pelunasan invoice"
+          />
+          <KpiCard
+            tone="emerald"
+            label="Sudah Dibayar (Hari Ini)"
+            value={formatRupiah(dailyTotals.paid)}
+            sub="Masuk Pemasukan Bulanan & Tahunan"
+          />
+          <KpiCard
+            tone="navy"
+            label={`Piutang Tahun ${selectedYear}`}
+            value={formatRupiah(yearSummary.unpaid)}
+            sub={`${yearSummary.count} pengiriman · Lunas: ${formatRupiah(yearSummary.paid)}`}
+          />
         </div>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-          <div className="bg-amber-50/60 border border-amber-200 rounded-xl px-4 py-3.5">
-            <p className="text-xs font-medium text-amber-800">Total Tagihan Corporate</p>
-            <p className="text-lg font-bold font-mono tabular-nums text-amber-700 mt-1">
-              {formatRupiah(yearSummary.total)}
-            </p>
-            <p className="text-[11px] text-amber-800/80 mt-0.5">
-              Akumulasi tahun {selectedYear}
-            </p>
-          </div>
-          <div className="bg-white border border-red-200/80 rounded-xl px-4 py-3.5">
-            <p className="text-xs font-medium text-red-800">Belum Dibayar (Piutang)</p>
-            <p className="text-lg font-bold font-mono tabular-nums text-[#DC2626] mt-1">
-              {formatRupiah(yearSummary.unpaid)}
-            </p>
-            <p className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
-              {yearSummary.unpaidCount} pengiriman menunggu pelunasan
-            </p>
-          </div>
-          <div className="bg-white border border-emerald-200/80 rounded-xl px-4 py-3.5">
-            <p className="text-xs font-medium text-emerald-800">Sudah Dibayar (Lunas)</p>
-            <p className="text-lg font-bold font-mono tabular-nums text-emerald-700 mt-1">
-              {formatRupiah(yearSummary.paid)}
-            </p>
-            <p className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
-              {yearSummary.paidCount} lunas · masuk Pemasukan Bln & Thn
-            </p>
-          </div>
-          <div className="bg-white border border-slate-200 rounded-xl px-4 py-3.5">
-            <p className="text-xs font-medium text-slate-500">Total Pengiriman</p>
-            <p className="text-lg font-bold font-mono tabular-nums text-[#002B7F] mt-1">
-              {yearSummary.count} resi
-            </p>
-            <p className="text-[11px] text-slate-400 mt-0.5 tabular-nums">
-              {companyGroups.length} perusahaan aktif
-            </p>
-          </div>
+          <KpiCard
+            tone="amber"
+            label="Saldo Tagihan Corporate"
+            value={formatRupiah(yearSummary.unpaid)}
+            sub={
+              yearSummary.paid > 0
+                ? `Piutang tersisa · Total: ${formatRupiah(yearSummary.total)}`
+                : `Piutang belum dibayar (${selectedYear})`
+            }
+          />
+          <KpiCard
+            tone="red"
+            label="Belum Dibayar (Piutang)"
+            value={formatRupiah(yearSummary.unpaid)}
+            sub={`${yearSummary.unpaidCount} pengiriman menunggu pelunasan`}
+          />
+          <KpiCard
+            tone="emerald"
+            label="Sudah Dibayar (Lunas)"
+            value={formatRupiah(yearSummary.paid)}
+            sub={`${yearSummary.paidCount} lunas · masuk Pemasukan Bln & Thn`}
+          />
+          <KpiCard
+            tone="navy"
+            label="Total Pengiriman"
+            value={`${yearSummary.count} resi`}
+            sub={`${companyGroups.length} perusahaan aktif`}
+          />
         </div>
       )}
-
-      {/* Billing Bundle Export Panel (3 official documents per company per month) */}
-      <div className="bg-white border border-blue-200 rounded-xl p-4 no-print">
-        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
-          <div className="space-y-0.5">
-            <h3 className="text-sm font-bold text-[#002B7F] flex items-center gap-2">
-              <FileText className="w-4 h-4" />
-              Unduh Paket Dokumen Penagihan Bulanan (3 File A4)
-            </h3>
-            <p className="text-[11px] text-slate-600">
-              1) Surat Tagihan (Word A4 Portrait) · 2) Invoice Corporate (Excel A4 Landscape) · 3) Invoice Attachment (Excel A4 Landscape)
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <select
-              value={billingCompanyKey}
-              onChange={(e) => setBillingCompanyKey(e.target.value)}
-              aria-label="Pilih perusahaan untuk tagihan"
-              className="px-3 py-2 text-xs font-semibold rounded-lg border border-slate-300 bg-white text-slate-800 focus:border-[#0040C0] focus:outline-none cursor-pointer max-w-[240px]"
-            >
-              {companyOptionNames.length === 0 && (
-                <option value="">Belum ada perusahaan</option>
-              )}
-              {companyOptionNames.map((o) => (
-                <option key={o.key} value={o.key}>
-                  {o.name}
-                </option>
-              ))}
-            </select>
-
-            <select
-              value={billingMonth}
-              onChange={(e) => setBillingMonth(Number(e.target.value))}
-              aria-label="Pilih bulan tagihan"
-              className="px-3 py-2 text-xs font-semibold rounded-lg border border-slate-300 bg-white text-slate-800 focus:border-[#0040C0] focus:outline-none cursor-pointer"
-            >
-              {MONTH_NAMES_ID.map((m, i) => (
-                <option key={m} value={i + 1}>
-                  {m} {selectedYear}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-
-        <div className="mt-3 pt-3 border-t border-slate-100 flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3">
-          <div className="text-xs text-slate-600 flex flex-wrap items-center gap-x-3 gap-y-1">
-            {billingTarget.option ? (
-              <>
-                <span className="font-semibold text-slate-900">
-                  {billingTarget.option.name}
-                </span>
-                <span className="text-slate-300">|</span>
-                <span className="tabular-nums">
-                  {billingTarget.txs.length} resi · {billingTarget.pcs} pcs
-                </span>
-                <span className="text-slate-300">|</span>
-                <span className="tabular-nums">
-                  Biaya: <strong>{formatRupiah(billingTarget.gross)}</strong>
-                </span>
-                {billingTarget.disc > 0 && (
-                  <>
-                    <span className="text-slate-300">|</span>
-                    <span className="tabular-nums text-emerald-700">
-                      Diskon: -{formatRupiah(billingTarget.disc)}
-                    </span>
-                  </>
-                )}
-                <span className="text-slate-300">|</span>
-                <span className="tabular-nums font-bold text-[#002B7F]">
-                  Tagihan: {formatRupiah(billingTarget.total)}
-                </span>
-              </>
-            ) : (
-              <span>Daftarkan perusahaan terlebih dahulu untuk membuat dokumen penagihan.</span>
-            )}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <button
-              type="button"
-              disabled={!billingTarget.option || exportingDoc !== null}
-              onClick={() => void handleExportBillingDoc('surat')}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-blue-300 bg-blue-50 text-[#002B7F] hover:bg-blue-100 disabled:opacity-50 cursor-pointer whitespace-nowrap"
-            >
-              {exportingDoc === 'surat' ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <FileText className="w-3.5 h-3.5" />
-              )}
-              Surat Tagihan (.docx)
-            </button>
-            <button
-              type="button"
-              disabled={!billingTarget.option || exportingDoc !== null}
-              onClick={() => void handleExportBillingDoc('invoice')}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 disabled:opacity-50 cursor-pointer whitespace-nowrap"
-            >
-              {exportingDoc === 'invoice' ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <FileSpreadsheet className="w-3.5 h-3.5" />
-              )}
-              Invoice (.xlsx)
-            </button>
-            <button
-              type="button"
-              disabled={!billingTarget.option || exportingDoc !== null}
-              onClick={() => void handleExportBillingDoc('attachment')}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 disabled:opacity-50 cursor-pointer whitespace-nowrap"
-            >
-              {exportingDoc === 'attachment' ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <FileSpreadsheet className="w-3.5 h-3.5" />
-              )}
-              Attachment (.xlsx)
-            </button>
-            <button
-              type="button"
-              disabled={!billingTarget.option || exportingDoc !== null}
-              onClick={() => void handleExportBillingDoc('all')}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-[#002B7F] hover:bg-[#0040C0] text-white disabled:opacity-50 cursor-pointer whitespace-nowrap"
-            >
-              {exportingDoc === 'all' ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <Download className="w-3.5 h-3.5" />
-              )}
-              Unduh Semua (3 File)
-            </button>
-          </div>
-        </div>
-      </div>
 
       {/* View Mode Tabs + Filter Controls */}
       <div className="bg-white border border-slate-200 rounded-xl p-3 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 no-print">
@@ -1455,7 +1420,7 @@ export function CorporateView({
         </div>
       </div>
 
-      {/* ================= VIEW 1: PER HARI (Daily Attachment Input) ================= */}
+      {/* ================= VIEW 1: PER HARI (Simplified for Surat Tagihan & Invoice) ================= */}
       {viewMode === 'daily' && (
         <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
           <div className="px-4 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
@@ -1463,37 +1428,31 @@ export function CorporateView({
               <h3 className="text-sm font-bold text-slate-900">
                 Input Rincian Pengiriman Corporate — {formatDateID(selectedDate)}
               </h3>
-              <p className="text-[11px] text-slate-500 mt-0.5">
-                Kolom disesuaikan langsung dengan format <strong>INVOICE ATTACHMENT</strong>. Tersinkronisasi otomatis ke Laporan Keuangan Harian, Bulanan & Tahunan.
-              </p>
             </div>
           </div>
 
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[1160px] text-xs border-collapse">
+            <table className="w-full min-w-[920px] text-xs border-collapse">
               <thead>
                 <tr className="bg-[#002B7F] text-white font-semibold text-[11px]">
-                  <th className="px-2 py-2.5 w-[38px] text-center border-r border-white/15">No</th>
-                  <th className="px-2 py-2.5 w-[180px] text-left border-r border-white/15">Perusahaan</th>
-                  <th className="px-2 py-2.5 w-[130px] text-left border-r border-white/15">No. Resi</th>
-                  <th className="px-2 py-2.5 w-[170px] text-left border-r border-white/15">Penerima</th>
-                  <th className="px-2 py-2.5 w-[90px] text-center border-r border-white/15">Tujuan</th>
-                  <th className="px-1.5 py-2.5 w-[68px] text-center border-r border-white/15">Service</th>
-                  <th className="px-1.5 py-2.5 w-[64px] text-center border-r border-white/15">Kg</th>
-                  <th className="px-1.5 py-2.5 w-[52px] text-center border-r border-white/15">PCS</th>
-                  <th className="px-2 py-2.5 w-[108px] text-right border-r border-white/15">Biaya (Rp)</th>
-                  <th className="px-1.5 py-2.5 w-[58px] text-center border-r border-white/15">Disc</th>
-                  <th className="px-2 py-2.5 w-[112px] text-right border-r border-white/15">Jumlah (Rp)</th>
-                  <th className="px-2 py-2.5 w-[76px] text-center border-r border-white/15">Status</th>
-                  <th className="px-1 py-2.5 w-[50px] text-center no-print">Aksi</th>
+                  <th className="px-2 py-2.5 w-[42px] text-center border-r border-white/15">No</th>
+                  <th className="px-2.5 py-2.5 min-w-[190px] text-left border-r border-white/15">Perusahaan</th>
+                  <th className="px-2.5 py-2.5 w-[148px] text-left border-r border-white/15">No. Resi</th>
+                  <th className="px-2 py-2.5 w-[98px] text-center border-r border-white/15">Tanggal</th>
+                  <th className="px-2 py-2.5 w-[64px] text-center border-r border-white/15">Pcs</th>
+                  <th className="px-2.5 py-2.5 w-[132px] text-right border-r border-white/15">Tarif / Biaya</th>
+                  <th className="px-2 py-2.5 w-[74px] text-center border-r border-white/15">Disc</th>
+                  <th className="px-2.5 py-2.5 w-[136px] text-right border-r border-white/15">Total Tagihan</th>
+                  <th className="px-2 py-2.5 w-[92px] text-center border-r border-white/15">Status</th>
+                  <th className="px-2 py-2.5 w-[64px] text-center no-print">Aksi</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200">
-                {renderShipmentRows(dailyTxs, false)}
+                {renderShipmentRows(dailyTxs)}
 
                 {dailyTxs.length === 0 && (
                   <tr>
-                    <td colSpan={13} className="px-4 py-8 text-center text-slate-500 text-xs">
+                    <td colSpan={10} className="px-4 py-8 text-center text-slate-500 text-xs">
                       Belum ada pengiriman corporate pada tanggal <strong>{formatDateID(selectedDate)}</strong>. Tambahkan pengiriman menggunakan baris input di bawah.
                     </td>
                   </tr>
@@ -1509,7 +1468,7 @@ export function CorporateView({
                       value={newCompanyName}
                       onChange={(e) => handleSelectNewCompany(e.target.value)}
                       aria-label="Pilih perusahaan baru"
-                      className="w-full px-2 py-1.5 text-[11px] font-semibold rounded-md border border-blue-300 bg-white focus:border-[#0040C0] focus:outline-none cursor-pointer"
+                      className="w-full px-1.5 py-1.5 text-[11px] font-semibold rounded-md border border-blue-300 bg-white focus:border-[#0040C0] focus:outline-none cursor-pointer"
                     >
                       <option value="">-- Pilih Perusahaan --</option>
                       {companyOptionNames.map((o) => (
@@ -1525,59 +1484,21 @@ export function CorporateView({
                       type="text"
                       value={newResi}
                       onChange={(e) => setNewResi(e.target.value)}
-                      placeholder="60001575xxxx"
-                      className="w-full px-2 py-1.5 text-[11px] font-mono rounded-md border border-blue-200 bg-white focus:border-[#0040C0] focus:outline-none"
+                      placeholder="600027xxxxxx"
+                      aria-label="No. Resi"
+                      className="w-full px-1.5 py-1.5 text-[11px] font-mono rounded-md border border-blue-200 bg-white focus:border-[#0040C0] focus:outline-none"
                     />
+                  </td>
+                  <td className="px-1.5 py-2 border-r border-blue-100 text-center font-mono text-[11px] text-slate-600 whitespace-nowrap">
+                    {formatSlashShort(selectedDate)}
                   </td>
                   <td className="px-1.5 py-2 border-r border-blue-100">
-                    <input
-                      type="text"
-                      value={newRecipient}
-                      onChange={(e) => setNewRecipient(e.target.value)}
-                      placeholder="Nama penerima..."
-                      className="w-full px-2 py-1.5 text-[11px] rounded-md border border-blue-200 bg-white uppercase focus:border-[#0040C0] focus:outline-none"
-                    />
-                  </td>
-                  <td className="px-1.5 py-2 border-r border-blue-100">
-                    <input
-                      type="text"
-                      value={newDestination}
-                      onChange={(e) => setNewDestination(e.target.value)}
-                      placeholder="PLW01.00"
-                      className="w-full px-1.5 py-1.5 text-[11px] font-mono uppercase text-center rounded-md border border-blue-200 bg-white focus:border-[#0040C0] focus:outline-none"
-                    />
-                  </td>
-                  <td className="px-1 py-2 border-r border-blue-100">
-                    <select
-                      value={newServiceType}
-                      onChange={(e) => setNewServiceType(e.target.value)}
-                      aria-label="Service"
-                      className="w-full px-1 py-1.5 text-[11px] font-semibold rounded-md border border-blue-200 bg-white focus:border-[#0040C0] focus:outline-none cursor-pointer"
-                    >
-                      {TIKI_SERVICE_OPTIONS.map((svc) => (
-                        <option key={svc} value={svc}>
-                          {svc}
-                        </option>
-                      ))}
-                    </select>
-                  </td>
-                  <td className="px-1 py-2 border-r border-blue-100">
-                    <input
-                      type="text"
-                      inputMode="decimal"
-                      value={newWeightKg}
-                      onChange={(e) => setNewWeightKg(e.target.value)}
-                      aria-label="Berat Kg"
-                      className="w-full px-1 py-1.5 text-[11px] font-mono text-center rounded-md border border-blue-200 bg-white focus:border-[#0040C0] focus:outline-none"
-                    />
-                  </td>
-                  <td className="px-1 py-2 border-r border-blue-100">
                     <input
                       type="text"
                       inputMode="numeric"
                       value={newPcs}
                       onChange={(e) => setNewPcs(e.target.value.replace(/[^\d]/g, ''))}
-                      aria-label="Jumlah PCS"
+                      aria-label="Jumlah Pcs"
                       className="w-full px-1 py-1.5 text-[11px] font-mono text-center rounded-md border border-blue-200 bg-white focus:border-[#0040C0] focus:outline-none"
                     />
                   </td>
@@ -1594,23 +1515,24 @@ export function CorporateView({
                         }
                       }}
                       placeholder="0"
-                      className="w-full px-2 py-1.5 text-[11px] font-mono text-right rounded-md border border-blue-300 bg-white focus:border-[#0040C0] focus:outline-none"
+                      aria-label="Tarif / Biaya"
+                      className="w-full px-1.5 py-1.5 text-[11px] font-mono text-right rounded-md border border-blue-300 bg-white focus:border-[#0040C0] focus:outline-none"
                     />
                   </td>
-                  <td className="px-1 py-2 border-r border-blue-100">
+                  <td className="px-1.5 py-2 border-r border-blue-100">
                     <select
                       value={newDiscRate}
                       onChange={(e) => setNewDiscRate(e.target.value as CorporateDiscRate)}
                       aria-label="Diskon"
-                      className="w-full px-0.5 py-1.5 text-[10px] font-semibold rounded-md border border-blue-200 bg-white focus:border-[#0040C0] focus:outline-none cursor-pointer"
+                      className="w-full px-0.5 py-1.5 text-[11px] font-semibold rounded-md border border-blue-200 bg-white focus:border-[#0040C0] focus:outline-none cursor-pointer"
                     >
                       <option value="none">0%</option>
                       <option value="5">5%</option>
                       <option value="10">10%</option>
                     </select>
                   </td>
-                  <td className="px-2 py-2 border-r border-blue-100 text-[11px] font-bold text-[#002B7F]">
-                    <RupiahCell value={newPreview.net} />
+                  <td className="px-2.5 py-2 border-r border-blue-100 text-[11px] font-bold text-[#002B7F]">
+                    <RupiahCell value={newPreview.totalCharge} />
                   </td>
                   <td colSpan={2} className="px-2 py-2 text-center">
                     <button
@@ -1633,18 +1555,21 @@ export function CorporateView({
                 <tfoot>
                   <tr className="bg-slate-100 border-t-2 border-slate-300 font-bold text-[11px]">
                     <td
-                      colSpan={7}
+                      colSpan={4}
                       className="px-3 py-2.5 text-right uppercase tracking-wide text-slate-700 border-r border-slate-200"
                     >
-                      Total Hari Ini ({formatDateID(selectedDate)})
+                      Total Hari Ini ({formatDateID(selectedDate)}) · {dailyTotals.count} resi
                     </td>
-                    <td className="px-1 py-2.5 text-center font-mono text-slate-800 border-r border-slate-200">
+                    <td className="px-2 py-2.5 text-center font-mono text-slate-800 border-r border-slate-200">
                       {dailyTotals.pcs}
                     </td>
-                    <td colSpan={2} className="px-2 py-2.5 text-right text-slate-500 border-r border-slate-200">
-                      {dailyTotals.count} resi
+                    <td className="px-2.5 py-2.5 text-slate-800 border-r border-slate-200">
+                      <RupiahCell value={dailyTotals.shipment} />
                     </td>
-                    <td className="px-2 py-2.5 text-amber-700 border-r border-slate-200">
+                    <td className="px-2 py-2.5 text-center text-emerald-700 border-r border-slate-200 text-[10px]">
+                      {dailyTotals.disc > 0 ? `-${formatRupiah(dailyTotals.disc).replace('Rp ', '')}` : '—'}
+                    </td>
+                    <td className="px-2.5 py-2.5 text-amber-700 border-r border-slate-200">
                       <RupiahCell value={dailyTotals.total} />
                     </td>
                     <td colSpan={2} className="px-2 py-2.5 text-[10px] text-emerald-700">
@@ -1666,7 +1591,7 @@ export function CorporateView({
               Rekapitulasi per Perusahaan ({selectedYear})
             </h3>
             <p className="text-[11px] text-slate-500 mt-0.5">
-              Klik nama perusahaan untuk melihat rincian pengiriman, atau klik Unduh 3 File untuk membuat paket tagihan bulan {MONTH_NAMES_ID[billingMonth - 1]} {selectedYear}.
+              Klik nama perusahaan untuk melihat rincian pengiriman, atau klik Unduh 2 File untuk membuat paket tagihan bulan {MONTH_NAMES_ID[billingMonth - 1]} {selectedYear}.
             </p>
           </div>
           <div className="overflow-x-auto">
@@ -1731,7 +1656,7 @@ export function CorporateView({
                             className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold rounded-md bg-[#002B7F] hover:bg-[#0040C0] text-white cursor-pointer disabled:opacity-50"
                           >
                             <Download className="w-3 h-3" />
-                            3 File
+                            2 File
                           </button>
                         </td>
                       </tr>
@@ -1743,10 +1668,10 @@ export function CorporateView({
                                 <thead>
                                   <tr className="bg-slate-100 text-slate-700 font-semibold">
                                     <th className="px-2.5 py-1.5 text-left">Tanggal</th>
-                                    <th className="px-2.5 py-1.5 text-left">Resi</th>
-                                    <th className="px-2.5 py-1.5 text-left">Penerima</th>
-                                    <th className="px-2.5 py-1.5 text-center">Tujuan / Svc</th>
-                                    <th className="px-2.5 py-1.5 text-right">Jumlah</th>
+                                    <th className="px-2.5 py-1.5 text-left">No. Resi</th>
+                                    <th className="px-2.5 py-1.5 text-center">Pcs</th>
+                                    <th className="px-2.5 py-1.5 text-right">Tarif / Biaya</th>
+                                    <th className="px-2.5 py-1.5 text-right">Total Tagihan</th>
                                     <th className="px-2.5 py-1.5 text-center">Status</th>
                                   </tr>
                                 </thead>
@@ -1759,11 +1684,11 @@ export function CorporateView({
                                       <td className="px-2.5 py-1.5 font-mono text-slate-800">
                                         {item.resi || item.referenceNo || '—'}
                                       </td>
-                                      <td className="px-2.5 py-1.5 text-slate-800">
-                                        {item.recipient || item.notes || '—'}
-                                      </td>
                                       <td className="px-2.5 py-1.5 text-center font-mono text-slate-600">
-                                        {item.destination || '—'} / {item.serviceType || 'REG'}
+                                        {item.pcs || 1}
+                                      </td>
+                                      <td className="px-2.5 py-1.5 text-right font-mono text-slate-700">
+                                        <RupiahCell value={item.grossCost || item.amount} />
                                       </td>
                                       <td className="px-2.5 py-1.5 font-semibold text-amber-700">
                                         <RupiahCell value={item.amount} />
@@ -1863,35 +1788,28 @@ export function CorporateView({
               Seluruh Pengiriman Corporate —{' '}
               {monthFilter > 0 ? `${MONTH_NAMES_ID[monthFilter - 1]} ${selectedYear}` : `Tahun ${selectedYear}`}
             </h3>
-            <p className="text-[11px] text-slate-500 mt-0.5">
-              Seluruh rincian dapat diedit langsung dan tersinkronisasi dengan dokumen tagihan serta rekap keuangan
-            </p>
           </div>
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[1240px] text-xs border-collapse">
+            <table className="w-full min-w-[920px] text-xs border-collapse">
               <thead>
                 <tr className="bg-[#002B7F] text-white font-semibold text-[11px]">
-                  <th className="px-2 py-2.5 w-[38px] text-center border-r border-white/15">No</th>
-                  <th className="px-2 py-2.5 w-[96px] text-left border-r border-white/15">Tanggal</th>
-                  <th className="px-2 py-2.5 w-[170px] text-left border-r border-white/15">Perusahaan</th>
-                  <th className="px-2 py-2.5 w-[124px] text-left border-r border-white/15">No. Resi</th>
-                  <th className="px-2 py-2.5 w-[160px] text-left border-r border-white/15">Penerima</th>
-                  <th className="px-2 py-2.5 w-[86px] text-center border-r border-white/15">Tujuan</th>
-                  <th className="px-1.5 py-2.5 w-[64px] text-center border-r border-white/15">Service</th>
-                  <th className="px-1.5 py-2.5 w-[56px] text-center border-r border-white/15">Kg</th>
-                  <th className="px-1.5 py-2.5 w-[48px] text-center border-r border-white/15">PCS</th>
-                  <th className="px-2 py-2.5 w-[104px] text-right border-r border-white/15">Biaya (Rp)</th>
-                  <th className="px-1.5 py-2.5 w-[54px] text-center border-r border-white/15">Disc</th>
-                  <th className="px-2 py-2.5 w-[108px] text-right border-r border-white/15">Jumlah (Rp)</th>
-                  <th className="px-2 py-2.5 w-[74px] text-center border-r border-white/15">Status</th>
-                  <th className="px-1 py-2.5 w-[48px] text-center no-print">Aksi</th>
+                  <th className="px-2 py-2.5 w-[42px] text-center border-r border-white/15">No</th>
+                  <th className="px-2.5 py-2.5 min-w-[190px] text-left border-r border-white/15">Perusahaan</th>
+                  <th className="px-2.5 py-2.5 w-[148px] text-left border-r border-white/15">No. Resi</th>
+                  <th className="px-2 py-2.5 w-[98px] text-center border-r border-white/15">Tanggal</th>
+                  <th className="px-2 py-2.5 w-[64px] text-center border-r border-white/15">Pcs</th>
+                  <th className="px-2.5 py-2.5 w-[132px] text-right border-r border-white/15">Tarif / Biaya</th>
+                  <th className="px-2 py-2.5 w-[74px] text-center border-r border-white/15">Disc</th>
+                  <th className="px-2.5 py-2.5 w-[136px] text-right border-r border-white/15">Total Tagihan</th>
+                  <th className="px-2 py-2.5 w-[92px] text-center border-r border-white/15">Status</th>
+                  <th className="px-2 py-2.5 w-[64px] text-center no-print">Aksi</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200">
-                {renderShipmentRows(allFilteredRows, true)}
+                {renderShipmentRows(allFilteredRows)}
                 {allFilteredRows.length === 0 && (
                   <tr>
-                    <td colSpan={14} className="px-4 py-10 text-center text-slate-500">
+                    <td colSpan={10} className="px-4 py-10 text-center text-slate-500">
                       Tidak ada data pengiriman corporate untuk filter ini.
                     </td>
                   </tr>
@@ -1902,11 +1820,265 @@ export function CorporateView({
         </div>
       )}
 
-      {/* TIKI Tagline Strip */}
-      <div className="bg-white border border-slate-200 rounded-xl px-5 py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
-        <span className="font-extrabold tracking-tight text-[#002B7F]">#PaketmuDuniaku</span>
-        <span className="font-medium text-slate-600">TIKI Lebih Mudah Kirim Paket</span>
+      {/* Billing Bundle Export Panel (2 official documents + templates + real Code 128 barcode) */}
+      <div className="bg-white border border-blue-200 rounded-xl p-4 no-print space-y-3">
+        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+          <div className="space-y-0.5">
+            <h3 className="text-sm font-bold text-[#002B7F] flex items-center gap-2">
+              <FileText className="w-4 h-4" />
+              Unduh Paket Dokumen Penagihan Bulanan
+            </h3>
+            <p className="text-[11px] text-slate-600">
+              1) Surat Tagihan · 2) Invoice Corporate
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={billingCompanyKey}
+              onChange={(e) => setBillingCompanyKey(e.target.value)}
+              aria-label="Pilih perusahaan untuk tagihan"
+              className="px-3 py-2 text-xs font-semibold rounded-lg border border-slate-300 bg-white text-slate-800 focus:border-[#0040C0] focus:outline-none cursor-pointer max-w-[240px]"
+            >
+              {companyOptionNames.length === 0 && (
+                <option value="">Belum ada perusahaan</option>
+              )}
+              {companyOptionNames.map((o) => (
+                <option key={o.key} value={o.key}>
+                  {o.name}
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={billingMonth}
+              onChange={(e) => setBillingMonth(Number(e.target.value))}
+              aria-label="Pilih bulan tagihan"
+              className="px-3 py-2 text-xs font-semibold rounded-lg border border-slate-300 bg-white text-slate-800 focus:border-[#0040C0] focus:outline-none cursor-pointer"
+            >
+              {MONTH_NAMES_ID.map((m, i) => (
+                <option key={m} value={i + 1}>
+                  {m} {selectedYear}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        {/* Document Number Templates (Date + Auto-Sequence) */}
+        <div className="pt-3 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+          <div>
+            <label className="block text-[10px] font-semibold uppercase tracking-wide text-slate-500 mb-1">
+              Tanggal Cetak
+            </label>
+            <input
+              type="date"
+              min="1990-01-01"
+              max={getTodayISO()}
+              value={docPrintDateISO}
+              onChange={(e) => {
+                if (e.target.value && e.target.value <= getTodayISO()) setDocPrintDateISO(e.target.value);
+              }}
+              aria-label="Tanggal cetak dokumen"
+              className="w-full px-2.5 py-1.5 text-xs font-mono font-semibold rounded-lg border border-slate-300 bg-white text-slate-800 focus:border-[#0040C0] focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label className="block text-[10px] font-semibold uppercase tracking-wide text-slate-500 mb-1">
+              No. Urut Cetak
+            </label>
+            <div className="flex items-center gap-1">
+              <input
+                type="number"
+                min={1}
+                max={9999}
+                value={docSeq}
+                onChange={(e) => {
+                  const n = Math.max(1, Math.min(9999, Number(e.target.value) || 1));
+                  setDocSeq(n);
+                }}
+                aria-label="Nomor urut cetak dokumen"
+                className="w-full px-2.5 py-1.5 text-xs font-mono font-semibold rounded-lg border border-slate-300 bg-white text-slate-800 focus:border-[#0040C0] focus:outline-none"
+              />
+              <button
+                type="button"
+                title="Reset ke nomor urut berikutnya"
+                onClick={() => {
+                  const dt = parsePrintDate(docPrintDateISO);
+                  setDocSeq(getSuggestedDocSeq(dt));
+                  setCustomInvNo('');
+                  setCustomRecNo('');
+                  setCustomLetterNo('');
+                }}
+                className="px-2 py-1.5 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-600 cursor-pointer shrink-0 inline-flex items-center gap-1 text-[10px] font-semibold"
+              >
+                <RotateCcw className="w-3 h-3" />
+                Auto
+              </button>
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-[10px] font-semibold uppercase tracking-wide text-slate-500 mb-1">
+              No. Invoice / Tanda Terima
+            </label>
+            <input
+              type="text"
+              value={customInvNo}
+              onChange={(e) => setCustomInvNo(e.target.value)}
+              placeholder={activeDocNumbers.base.invNo}
+              aria-label="Nomor Invoice"
+              className="w-full px-2.5 py-1.5 text-xs font-mono font-semibold rounded-lg border border-slate-300 bg-white text-[#002B7F] placeholder:text-slate-500 focus:border-[#0040C0] focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label className="block text-[10px] font-semibold uppercase tracking-wide text-slate-500 mb-1">
+              No. Kwitansi / Receipt
+            </label>
+            <input
+              type="text"
+              value={customRecNo}
+              onChange={(e) => setCustomRecNo(e.target.value)}
+              placeholder={activeDocNumbers.base.recNo}
+              aria-label="Nomor Kwitansi"
+              className="w-full px-2.5 py-1.5 text-xs font-mono font-semibold rounded-lg border border-slate-300 bg-white text-emerald-800 placeholder:text-slate-500 focus:border-[#0040C0] focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label className="block text-[10px] font-semibold uppercase tracking-wide text-slate-500 mb-1">
+              No. Surat Tagihan
+            </label>
+            <input
+              type="text"
+              value={customLetterNo}
+              onChange={(e) => setCustomLetterNo(e.target.value)}
+              placeholder={activeDocNumbers.base.letterNo}
+              aria-label="Nomor Surat Tagihan"
+              className="w-full px-2.5 py-1.5 text-xs font-mono font-semibold rounded-lg border border-slate-300 bg-white text-slate-800 placeholder:text-slate-500 focus:border-[#0040C0] focus:outline-none"
+            />
+          </div>
+        </div>
+
+        {/* Live Scannable Code 128 Barcode Preview */}
+        {showBarcodePreview && (
+          <div className="pt-3 border-t border-slate-100 grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div className="border border-slate-200 rounded-lg bg-slate-50/70 px-3 py-2.5 flex flex-col items-center justify-center">
+              <span className="text-[10px] font-bold uppercase tracking-wide text-slate-500 mb-1">
+                Barcode Code 128 — Invoice / Tanda Terima
+              </span>
+              <div className="bg-white border border-slate-200 rounded px-2 py-1 max-w-full overflow-x-auto">
+                <BarcodeSvg value={activeDocNumbers.invNo} height={38} width={1.55} fontSize={11} />
+              </div>
+            </div>
+
+            <div className="border border-slate-200 rounded-lg bg-slate-50/70 px-3 py-2.5 flex flex-col items-center justify-center">
+              <span className="text-[10px] font-bold uppercase tracking-wide text-slate-500 mb-1">
+                Barcode Code 128 — Kwitansi / Receipt
+              </span>
+              <div className="bg-white border border-slate-200 rounded px-2 py-1 max-w-full overflow-x-auto">
+                <BarcodeSvg value={activeDocNumbers.recNo} height={38} width={1.55} fontSize={11} />
+              </div>
+            </div>
+          </div>
+        )}
+
+        <div className="pt-3 border-t border-slate-100 flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3">
+          <div className="text-xs text-slate-600 flex flex-wrap items-center gap-x-3 gap-y-1">
+            {billingTarget.option ? (
+              <>
+                <span className="font-semibold text-slate-900">
+                  {billingTarget.option.name}
+                </span>
+                <span className="text-slate-300">|</span>
+                <span className="tabular-nums">
+                  {billingTarget.txs.length} resi · {billingTarget.pcs} pcs
+                </span>
+                <span className="text-slate-300">|</span>
+                <span className="tabular-nums">
+                  Biaya: <strong>{formatRupiah(billingTarget.gross)}</strong>
+                </span>
+                {billingTarget.disc > 0 && (
+                  <>
+                    <span className="text-slate-300">|</span>
+                    <span className="tabular-nums text-emerald-700">
+                      Diskon: -{formatRupiah(billingTarget.disc)}
+                    </span>
+                  </>
+                )}
+                <span className="text-slate-300">|</span>
+                <span className="tabular-nums font-bold text-[#002B7F]">
+                  Tagihan: {formatRupiah(billingTarget.total)}
+                </span>
+              </>
+            ) : (
+              <span>Daftarkan perusahaan terlebih dahulu untuk membuat dokumen penagihan.</span>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setShowBarcodePreview((prev) => !prev)}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 cursor-pointer whitespace-nowrap"
+            >
+              <ScanBarcode className="w-3.5 h-3.5 text-[#002B7F]" />
+              {showBarcodePreview ? 'Tutup Barcode' : 'Lihat Barcode'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setBarcodePrintModalOpen(true)}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg border border-slate-300 bg-slate-50 text-slate-800 hover:bg-slate-100 cursor-pointer whitespace-nowrap"
+            >
+              <Printer className="w-3.5 h-3.5" />
+              Cetak Barcode
+            </button>
+            <button
+              type="button"
+              disabled={!billingTarget.option || exportingDoc !== null}
+              onClick={() => void handleExportBillingDoc('surat')}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-blue-300 bg-blue-50 text-[#002B7F] hover:bg-blue-100 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+            >
+              {exportingDoc === 'surat' ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <FileText className="w-3.5 h-3.5" />
+              )}
+              Surat Tagihan (.docx)
+            </button>
+            <button
+              type="button"
+              disabled={!billingTarget.option || exportingDoc !== null}
+              onClick={() => void handleExportBillingDoc('invoice')}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+            >
+              {exportingDoc === 'invoice' ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <FileSpreadsheet className="w-3.5 h-3.5" />
+              )}
+              Invoice (.xlsx)
+            </button>
+            <button
+              type="button"
+              disabled={!billingTarget.option || exportingDoc !== null}
+              onClick={() => void handleExportBillingDoc('all')}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-[#002B7F] hover:bg-[#0040C0] text-white disabled:opacity-50 cursor-pointer whitespace-nowrap"
+            >
+              {exportingDoc === 'all' ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Download className="w-3.5 h-3.5" />
+              )}
+              Unduh Semua (2 File)
+            </button>
+          </div>
+        </div>
       </div>
+
+
 
       {/* Company Directory & Registration Modal */}
       <CorporateCompaniesModal
@@ -1928,37 +2100,129 @@ export function CorporateView({
 
       {/* Delete Confirmation Modal */}
       {confirmDeleteTx && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4 no-print">
-          <div className="bg-white rounded-xl border border-slate-200 shadow-xl max-w-sm w-full p-5 space-y-4">
-            <h3 className="text-sm font-bold text-slate-900">Hapus Pengiriman Corporate?</h3>
-            <p className="text-xs text-slate-600">
-              Data <strong>{confirmDeleteTx.description}</strong>
-              {confirmDeleteTx.resi ? ` (Resi ${confirmDeleteTx.resi})` : ''} senilai{' '}
-              <strong>{formatRupiah(confirmDeleteTx.amount)}</strong> akan dihapus permanen.
-            </p>
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setConfirmDeleteTx(null)}
-                className="px-3.5 py-1.5 text-xs font-semibold rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50 cursor-pointer"
-              >
-                Batal
-              </button>
-              <button
-                type="button"
-                disabled={deletingId === confirmDeleteTx.id}
-                onClick={() => void handleConfirmDelete()}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-red-600 hover:bg-red-700 text-white disabled:opacity-60 cursor-pointer"
-              >
-                {deletingId === confirmDeleteTx.id && (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                )}
-                Hapus
-              </button>
+        <div className="fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-[2px] flex items-center justify-center p-4 no-print">
+          <div className={`bg-white rounded-2xl border ${holidayTheme.loginCardBorderClass} shadow-2xl max-w-sm w-full overflow-hidden tiki-enter-corporate`}>
+            <div className="h-1.5 w-full" style={{ background: holidayTheme.accentGradientStyle }} />
+            <div className="p-5 space-y-4">
+              <div className="flex items-start justify-between gap-2">
+                <h3 className={`text-sm font-bold text-slate-900 ${titleFontClass}`}>
+                  Hapus Pengiriman Corporate?
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setConfirmDeleteTx(null)}
+                  className="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 cursor-pointer"
+                  aria-label="Tutup konfirmasi hapus"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Data <strong>{confirmDeleteTx.description}</strong>
+                {confirmDeleteTx.resi ? ` (Resi ${confirmDeleteTx.resi})` : ''} senilai{' '}
+                <strong>{formatRupiah(confirmDeleteTx.amount)}</strong> akan dihapus permanen.
+              </p>
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setConfirmDeleteTx(null)}
+                  className="px-3.5 py-1.5 text-xs font-semibold rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  disabled={deletingId === confirmDeleteTx.id}
+                  onClick={() => void handleConfirmDelete()}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-red-600 hover:bg-red-700 text-white disabled:opacity-60 cursor-pointer"
+                >
+                  {deletingId === confirmDeleteTx.id && (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  )}
+                  Hapus
+                </button>
+              </div>
             </div>
           </div>
         </div>
       )}
     </div>
+
+    {/* Popup-free Printable Barcode Modal (renders outside print:hidden wrapper) */}
+    {barcodePrintModalOpen && (
+      <div className="fixed inset-0 z-[70] bg-slate-900/60 backdrop-blur-[2px] print:bg-white print:backdrop-blur-none print:static print:inset-auto flex items-center justify-center p-4 print:p-0">
+        <div className={`bg-white rounded-2xl border ${holidayTheme.loginCardBorderClass} print:border-0 shadow-2xl print:shadow-none max-w-2xl w-full overflow-hidden tiki-enter-corporate`}>
+          <div className="h-1.5 w-full no-print" style={{ background: holidayTheme.accentGradientStyle }} />
+          <div className="p-6 print:p-6 space-y-5">
+            <div className="flex items-start justify-between gap-3 border-b border-slate-200 pb-3">
+              <div>
+                <h3 className={`text-base font-bold text-[#002B7F] print:text-slate-900 ${titleFontClass}`}>
+                  Lembar Cetak Barcode Code 128 — TIKI PLW
+                </h3>
+                <p className="text-xs text-slate-600 mt-0.5">
+                  {billingTarget.option ? billingTarget.option.name : 'PT. TIKI IRHANA BERKAH'} · Periode {MONTH_NAMES_ID[billingMonth - 1]} {selectedYear} · Tanggal Cetak {formatSlashShort(docPrintDateISO)}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBarcodePrintModalOpen(false)}
+                className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 cursor-pointer no-print"
+                aria-label="Tutup pratinjau cetak barcode"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 gap-4">
+              <div className="border-2 border-slate-900 rounded-xl p-4 flex flex-col items-center justify-center text-center">
+                <p className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                  FAKTUR / INVOICE · TANDA TERIMA
+                </p>
+                <div className="mt-2 bg-white">
+                  <BarcodeSvg value={activeDocNumbers.invNo} height={64} width={2.2} fontSize={14} />
+                </div>
+                <p className="text-[11px] font-mono text-slate-500 mt-1">
+                  Scan membaca persis: <strong className="text-slate-900">{activeDocNumbers.invNo}</strong>
+                </p>
+              </div>
+
+              <div className="border-2 border-slate-900 rounded-xl p-4 flex flex-col items-center justify-center text-center">
+                <p className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                  KWITANSI / RECEIPT
+                </p>
+                <div className="mt-2 bg-white">
+                  <BarcodeSvg value={activeDocNumbers.recNo} height={64} width={2.2} fontSize={14} />
+                </div>
+                <p className="text-[11px] font-mono text-slate-500 mt-1">
+                  Scan membaca persis: <strong className="text-slate-900">{activeDocNumbers.recNo}</strong>
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-3 pt-2 border-t border-slate-100 text-[11px] text-slate-500">
+              <span className="font-mono">Surat: {activeDocNumbers.letterNo}</span>
+              <div className="flex items-center gap-2 no-print">
+                <button
+                  type="button"
+                  onClick={() => setBarcodePrintModalOpen(false)}
+                  className="px-3.5 py-2 text-xs font-semibold rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  Tutup
+                </button>
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${holidayTheme.loginTabActiveClass}`}
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  Cetak Sekarang
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    )}
+    </Fragment>
   );
 }

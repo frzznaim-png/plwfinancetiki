@@ -1,5 +1,10 @@
 import { initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider } from 'firebase/auth';
+import {
+  browserLocalPersistence,
+  getAuth,
+  GoogleAuthProvider,
+  setPersistence,
+} from 'firebase/auth';
 import { getFirestore, doc, getDocFromServer } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
@@ -8,8 +13,29 @@ const app = initializeApp(firebaseConfig);
 // Pass explicit firestoreDatabaseId so we connect to the provisioned Enterprise database
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
-export const googleProvider = new GoogleAuthProvider();
-googleProvider.setCustomParameters({ prompt: 'select_account' });
+void setPersistence(auth, browserLocalPersistence).catch(() => {
+  // Fallback cleanly if storage persistence is unavailable
+});
+
+export function createGoogleProvider(options?: {
+  loginHint?: string;
+  forceSelectAccount?: boolean;
+}): GoogleAuthProvider {
+  const provider = new GoogleAuthProvider();
+  const params: Record<string, string> = {};
+  if (options?.forceSelectAccount !== false) {
+    params.prompt = 'select_account';
+  }
+  if (options?.loginHint) {
+    params.login_hint = options.loginHint;
+  }
+  if (Object.keys(params).length > 0) {
+    provider.setCustomParameters(params);
+  }
+  return provider;
+}
+
+export const googleProvider = createGoogleProvider({ forceSelectAccount: true });
 
 export const BOOTSTRAP_ADMIN_EMAIL = 'frzznaim@gmail.com';
 

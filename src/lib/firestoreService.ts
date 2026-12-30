@@ -34,6 +34,7 @@ import {
   DEFAULT_TIKI_MENUS,
 } from '../data/seedData';
 import { sanitizeId, slugify } from './formatters';
+import { encodeCorpExtraNotes } from './corpExtra';
 
 export interface MenuInputPayload {
   name: string;
@@ -61,12 +62,17 @@ export interface TransactionInputPayload {
   notes: string;
   companyId?: string;
   resi?: string;
+  refNo?: string;
+  puNo?: string;
   recipient?: string;
   destination?: string;
   serviceType?: string;
   weightKg?: number;
   pcs?: number;
   grossCost?: number;
+  surcharge?: number;
+  packing?: number;
+  insurance?: number;
   disc5?: number;
   disc10?: number;
 }
@@ -317,6 +323,13 @@ export async function createTransaction(
       : payload.status;
 
   const corpFields = buildOptionalCorpFields(payload);
+  const packedNotes = encodeCorpExtraNotes(payload.notes, {
+    refNo: payload.refNo,
+    puNo: payload.puNo,
+    surcharge: payload.surcharge,
+    packing: payload.packing,
+    insurance: payload.insurance,
+  });
   const path = `transactions/${id}`;
   try {
     await setDoc(doc(db, 'transactions', id), {
@@ -333,7 +346,7 @@ export async function createTransaction(
       branch: payload.branch.trim().slice(0, 80),
       paymentMethod: payload.paymentMethod,
       status,
-      notes: payload.notes.trim().slice(0, 400),
+      notes: packedNotes,
       ...corpFields,
       createdBy: userUid,
       createdByName: (userName || 'Karyawan TIKI').trim().slice(0, 100),
@@ -365,6 +378,13 @@ export async function updateTransaction(
         }
       : {};
   const corpFields = buildOptionalCorpFields(payload);
+  const packedNotes = encodeCorpExtraNotes(payload.notes, {
+    refNo: payload.refNo,
+    puNo: payload.puNo,
+    surcharge: payload.surcharge,
+    packing: payload.packing,
+    insurance: payload.insurance,
+  });
   try {
     if (isAdmin) {
       await updateDoc(doc(db, 'transactions', txId), {
@@ -380,7 +400,7 @@ export async function updateTransaction(
         branch: payload.branch.trim().slice(0, 80),
         paymentMethod: payload.paymentMethod,
         status: payload.status,
-        notes: payload.notes.trim().slice(0, 400),
+        notes: packedNotes,
         ...corpFields,
         ...auditFields,
         updatedAt: serverTimestamp(),
@@ -400,7 +420,7 @@ export async function updateTransaction(
         branch: payload.branch.trim().slice(0, 80),
         paymentMethod: payload.paymentMethod,
         status: safeStatus,
-        notes: payload.notes.trim().slice(0, 400),
+        notes: packedNotes,
         ...corpFields,
         ...auditFields,
         updatedAt: serverTimestamp(),

@@ -4,6 +4,11 @@ interface TikiLogoProps {
   showSubtitle?: boolean;
 }
 
+/**
+ * Official TIKI national logo — zero white sticker outline ("list"), zero box.
+ * - On dark/themed backgrounds: uses clean reverse solid-white monochrome PNG per national brand guidelines.
+ * - On light backgrounds: uses clean original blue+red PNG.
+ */
 export function TikiLogo({
   variant = 'light',
   size = 'md',
@@ -11,41 +16,30 @@ export function TikiLogo({
 }: TikiLogoProps) {
   const isDark = variant === 'dark';
 
-  // Exact crop frame to show the full TiKi globe + airplane + wordmark
-  // cleanly without excessive top/bottom whitespace from the square source image.
-  const frameClass =
+  // Proportioned for the wide 5:1 horizontal logo (520×105) so it stays crisp and never oversized
+  const heightClass =
     size === 'sm'
-      ? 'h-6 w-[108px]'
+      ? 'h-5'
       : size === 'lg'
-        ? 'h-10 w-[180px]'
-        : 'h-8 w-[142px]';
+        ? 'h-7'
+        : 'h-6';
 
-  const imgEl = (
-    <div className={`${frameClass} overflow-hidden shrink-0 flex items-center justify-center`}>
-      <img
-        src="/assets/aistudio/image_b0f2eab0.png"
-        alt="Logo TIKI"
-        referrerPolicy="no-referrer"
-        className="w-full h-full object-cover object-center select-none pointer-events-none"
-      />
-    </div>
-  );
+  const src = isDark
+    ? '/assets/tiki-logo-white.png'
+    : '/assets/tiki-logo-lightbg.png';
 
   return (
-    <div className="inline-flex items-center gap-3 select-none shrink-0">
-      {isDark ? (
-        <div className="bg-white rounded-lg px-2.5 py-1.5 shadow-sm inline-flex items-center justify-center shrink-0">
-          {imgEl}
-        </div>
-      ) : (
-        <div className="inline-flex items-center justify-center shrink-0">
-          {imgEl}
-        </div>
-      )}
+    <div className="inline-flex items-center gap-2.5 select-none shrink-0">
+      <img
+        src={src}
+        alt="Logo TIKI"
+        referrerPolicy="no-referrer"
+        className={`${heightClass} w-auto object-contain select-none pointer-events-none`}
+      />
 
       {showSubtitle && (
         <div
-          className={`flex flex-col leading-tight border-l pl-3 ${
+          className={`flex flex-col leading-tight border-l pl-2.5 ${
             isDark ? 'border-white/30' : 'border-slate-300/80'
           }`}
         >

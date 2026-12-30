@@ -1,3 +1,5 @@
+import { isDebtBorrowTransaction, isDebtRepayTransaction } from '../types/finance';
+
 export interface TikikuBreakdown {
   tunai: number;
   transfer: number;
@@ -77,6 +79,32 @@ export function isCorporateTransaction(tx: {
   );
 }
 
+export function isCodTransaction(tx: {
+  id?: string;
+  description?: string;
+  category?: string;
+}): boolean {
+  const idLower = (tx.id || '').toLowerCase();
+  if (idLower.startsWith('daily_pin_') && idLower.endsWith('_pengiriman_cod')) {
+    return true;
+  }
+  const catLower = (tx.category || '').trim().toLowerCase();
+  if (catLower === 'pengiriman cod' || catLower === 'pemasukan pengiriman cod') {
+    return true;
+  }
+  const descLower = (tx.description || '').trim().toLowerCase();
+  return descLower === 'pengiriman cod' || descLower === 'pemasukan pengiriman cod';
+}
+
+export function isCodPaid(tx: {
+  id?: string;
+  description?: string;
+  category?: string;
+  status?: string;
+}): boolean {
+  return isCodTransaction(tx) && tx.status === 'terverifikasi';
+}
+
 export function isCorporatePaid(tx: {
   id?: string;
   description?: string;
@@ -94,13 +122,18 @@ export function countsInSummaryIncome(tx: {
   status?: string;
 }): boolean {
   if (tx.type !== 'pemasukan') return false;
-  if (!isCorporateTransaction(tx)) return true;
+  // Borrowed money (utang) adds cash/bank balance but is NOT operational income/revenue
+  if (isDebtBorrowTransaction(tx)) return false;
+  if (!isCorporateTransaction(tx) && !isCodTransaction(tx)) return true;
   return tx.status === 'terverifikasi';
 }
 
 export interface FinancialTotals {
   pemasukanDiterima: number;
   pengeluaran: number;
+  pengeluaranOperasional: number;
+  pinjamanMasuk: number;
+  pembayaranUtang: number;
   saldoKas: number;
   saldoTunai: number;
   saldoNonTunai: number;
@@ -110,16 +143,33 @@ export interface FinancialTotals {
   corporatePaid: number;
   corporateUnpaid: number;
   corporateCount: number;
+  codTotal: number;
+  codPaid: number;
+  codUnpaid: number;
+  codCount: number;
 }
 
 export interface ComputeFinancialTotalsOptions {
   /**
    * When true (used in Monthly, Annual, and Dashboard summaries),
-   * paid corporate shipments (status === 'terverifikasi') are automatically
-   * included in pemasukanDiterima and saldoNonTunai. Unpaid corporate
-   * shipments remain separated as receivables (corporateUnpaid).
+   * paid corporate shipments and paid COD shipments (status === 'terverifikasi')
+   * are automatically included in pemasukanDiterima and routed to saldoTunai
+   * or saldoNonTunai according to their payment method. Unpaid shipments remain
+   * separated as receivables (corporateUnpaid / codUnpaid).
    */
   includePaidCorporate?: boolean;
+}
+
+export function isNonCashMethod(method?: string): boolean {
+  const m = (method || '').trim().toLowerCase();
+  return (
+    m === 'transfer bank' ||
+    m === 'transfer' ||
+    m === 'tf' ||
+    m === 'qris' ||
+    m === 'giro / cek' ||
+    m === 'non-tunai'
+  );
 }
 
 export function computeFinancialTotals(
@@ -131,18 +181,28 @@ export function computeFinancialTotals(
     category?: string;
     notes?: string;
     status?: string;
+    paymentMethod?: string;
   }>,
   options?: ComputeFinancialTotalsOptions
 ): FinancialTotals {
   const includePaidCorporate = options?.includePaidCorporate === true;
   let pemasukanDiterima = 0;
   let pengeluaran = 0;
+  let pengeluaranOperasional = 0;
+  let pinjamanMasuk = 0;
+  let pembayaranUtang = 0;
+  let nonTunaiIn = 0;
+  let nonTunaiOut = 0;
   let tikikuTransfer = 0;
   let tikikuQris = 0;
   let corporateTotal = 0;
   let corporatePaid = 0;
   let corporateUnpaid = 0;
   let corporateCount = 0;
+  let codTotal = 0;
+  let codPaid = 0;
+  let codUnpaid = 0;
+  let codCount = 0;
 
   for (const tx of txs) {
     if (tx.type === 'pemasukan') {
@@ -157,27 +217,61 @@ export function computeFinancialTotals(
         } else {
           corporateUnpaid += tx.amount;
         }
+      } else if (isCodTransaction(tx)) {
+        codTotal += tx.amount;
+        codCount += 1;
+        if (tx.status === 'terverifikasi') {
+          codPaid += tx.amount;
+          if (includePaidCorporate) {
+            pemasukanDiterima += tx.amount;
+            if (isNonCashMethod(tx.paymentMethod)) {
+              nonTunaiIn += tx.amount;
+            }
+          }
+        } else {
+          codUnpaid += tx.amount;
+        }
+      } else if (isDebtBorrowTransaction(tx)) {
+        // Loan adds to cash/non-cash balance, kept separate from operational income
+        pinjamanMasuk += tx.amount;
+        if (isNonCashMethod(tx.paymentMethod)) {
+          nonTunaiIn += tx.amount;
+        }
       } else {
         pemasukanDiterima += tx.amount;
         if (isTikikuTransaction(tx)) {
           const parsed = parseTikikuNotes(tx.notes || '', tx.amount);
           tikikuTransfer += parsed.transfer;
           tikikuQris += parsed.qris;
+          nonTunaiIn += parsed.transfer + parsed.qris;
+        } else if (isNonCashMethod(tx.paymentMethod)) {
+          nonTunaiIn += tx.amount;
         }
       }
     } else {
       pengeluaran += tx.amount;
+      if (isDebtRepayTransaction(tx)) {
+        pembayaranUtang += tx.amount;
+      } else {
+        pengeluaranOperasional += tx.amount;
+      }
+      if (isNonCashMethod(tx.paymentMethod)) {
+        nonTunaiOut += tx.amount;
+      }
     }
   }
 
-  const saldoKas = pemasukanDiterima - pengeluaran;
+  const saldoKas = pemasukanDiterima + pinjamanMasuk - pengeluaran;
   const saldoNonTunai =
-    tikikuTransfer + tikikuQris + (includePaidCorporate ? corporatePaid : 0);
+    nonTunaiIn - nonTunaiOut + (includePaidCorporate ? corporatePaid : 0);
   const saldoTunai = saldoKas - saldoNonTunai;
 
   return {
     pemasukanDiterima,
     pengeluaran,
+    pengeluaranOperasional,
+    pinjamanMasuk,
+    pembayaranUtang,
     saldoKas,
     saldoTunai,
     saldoNonTunai,
@@ -187,7 +281,12 @@ export function computeFinancialTotals(
     corporatePaid,
     corporateUnpaid,
     corporateCount,
+    codTotal,
+    codPaid,
+    codUnpaid,
+    codCount,
   };
 }
+
 
 
