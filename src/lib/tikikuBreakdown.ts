@@ -120,6 +120,7 @@ export function countsInSummaryIncome(tx: {
   description?: string;
   category?: string;
   status?: string;
+  referenceNo?: string;
 }): boolean {
   if (tx.type !== 'pemasukan') return false;
   // Borrowed money (utang) adds cash/bank balance but is NOT operational income/revenue
@@ -218,6 +219,7 @@ export function computeFinancialTotals(
     notes?: string;
     status?: string;
     paymentMethod?: string;
+    referenceNo?: string;
   }>,
   options?: ComputeFinancialTotalsOptions
 ): FinancialTotals {

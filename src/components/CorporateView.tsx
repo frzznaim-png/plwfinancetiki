@@ -63,6 +63,7 @@ import {
   formatCorpDocNumbers,
   getSuggestedDocSeq,
   recordUsedDocSeq,
+  stripCorpExtraMarker,
 } from '../lib/corpExtra';
 import { CorporateCompaniesModal } from './CorporateCompaniesModal';
 import { BarcodeSvg } from './BarcodeSvg';
@@ -650,8 +651,13 @@ export function CorporateView({
       setNewSurcharge('');
       setNewPacking('');
       setNewInsurance('');
-    } catch {
-      setErrorMsg('Gagal menyimpan pengiriman corporate. Periksa koneksi Anda.');
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : '';
+      setErrorMsg(
+        detail.toLowerCase().includes('permission')
+          ? 'Izin Cloud Firestore menolak penyimpanan pengiriman corporate. Pastikan akun terhubung & Rules terbaru aktif.'
+          : 'Gagal menyimpan pengiriman corporate. Periksa koneksi Anda.'
+      );
     } finally {
       setAddingNew(false);
     }
@@ -880,7 +886,7 @@ export function CorporateView({
           description: `${tx.description}${tx.resi ? ` · ${tx.resi}` : ''}`,
           amount: tx.amount,
           isPaid: tx.status === 'terverifikasi',
-          notes: tx.notes || '',
+          notes: stripCorpExtraMarker(tx.notes),
           updatedLabel: formatDateTimeWithTzID(
             tx.updatedAt || tx.createdAt,
             tx.updatedTzId,

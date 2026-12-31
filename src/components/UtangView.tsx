@@ -1,4 +1,4 @@
-import { Fragment, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import {
   HandCoins,
   CheckCircle2,
@@ -57,11 +57,18 @@ function shiftDateISO(iso: string, deltaDays: number): string {
   return `${yy}-${mm}-${dd}`;
 }
 
+export interface UtangFocusTarget {
+  scope?: DebtScope;
+  debtId?: string;
+  ts: number;
+}
+
 interface UtangViewProps {
   debts: DebtRecord[];
   canAccessKhusus: boolean;
   isManager: boolean;
   currentUserId?: string;
+  focusTarget?: UtangFocusTarget | null;
   onAddDebtPayment: (debtId: string, payload: AddDebtPaymentPayload) => Promise<void>;
   onDeleteDebtPayment: (debtId: string, paymentId: string) => Promise<void>;
   onUpdateDebtStatus: (debtId: string, status: DebtStatus, paidDate?: string) => Promise<void>;
@@ -74,6 +81,7 @@ export function UtangView({
   canAccessKhusus,
   isManager,
   currentUserId,
+  focusTarget,
   onAddDebtPayment,
   onDeleteDebtPayment,
   onUpdateDebtStatus,
@@ -89,6 +97,46 @@ export function UtangView({
   const [rangeEnd, setRangeEnd] = useState(todayISO);
   const [filterMonth, setFilterMonth] = useState(todayMonth || 1);
   const [filterYear, setFilterYear] = useState(todayYear || new Date().getFullYear());
+  const [highlightedDebtId, setHighlightedDebtId] = useState<string | null>(null);
+  const [highlightedScope, setHighlightedScope] = useState<DebtScope | null>(null);
+
+  useEffect(() => {
+    if (!focusTarget) return;
+    setFilterMode('all');
+    if (focusTarget.debtId) {
+      setHighlightedDebtId(focusTarget.debtId);
+      setHighlightedScope(null);
+    } else if (focusTarget.scope) {
+      setHighlightedScope(focusTarget.scope);
+      setHighlightedDebtId(null);
+    }
+
+    const scrollTimer = window.setTimeout(() => {
+      if (focusTarget.debtId) {
+        const rowEl = document.querySelector(`[data-debt-id="${CSS.escape(focusTarget.debtId)}"]`);
+        if (rowEl instanceof HTMLElement) {
+          rowEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          return;
+        }
+      }
+      const sectionId =
+        focusTarget.scope === 'khusus' ? 'utang-section-khusus' : 'utang-section-daily';
+      const sectionEl = document.getElementById(sectionId);
+      if (sectionEl) {
+        sectionEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    }, 120);
+
+    const clearTimer = window.setTimeout(() => {
+      setHighlightedDebtId((cur) => (cur === focusTarget.debtId ? null : cur));
+      setHighlightedScope((cur) => (cur === focusTarget.scope ? null : cur));
+    }, 3600);
+
+    return () => {
+      window.clearTimeout(scrollTimer);
+      window.clearTimeout(clearTimer);
+    };
+  }, [focusTarget]);
 
   const [busyId, setBusyId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -494,7 +542,14 @@ export function UtangView({
     unpaidTotal: number,
     tableScope: DebtScope
   ) => (
-    <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+    <div
+      id={`utang-section-${tableScope}`}
+      className={`bg-white border rounded-xl overflow-hidden scroll-mt-24 transition-all duration-500 ${
+        highlightedScope === tableScope
+          ? 'border-[#0040C0] ring-2 ring-[#0040C0]/40 shadow-md'
+          : 'border-slate-200'
+      }`}
+    >
       <div className="px-4 py-3.5 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
         <div className="flex items-center gap-2.5">
           <div
@@ -601,8 +656,11 @@ export function UtangView({
               return (
                 <Fragment key={debt.id}>
                   <tr
+                    data-debt-id={debt.id}
                     className={
-                      isPaid
+                      highlightedDebtId === debt.id
+                        ? 'bg-blue-100/80 ring-2 ring-inset ring-[#0040C0] transition-all duration-500'
+                        : isPaid
                         ? 'bg-emerald-50/25'
                         : isPartial
                         ? 'bg-amber-50/20 hover:bg-amber-50/35'
@@ -1501,7 +1559,10 @@ export function UtangView({
           'khusus'
         )
       ) : (
-        <div className="bg-white border border-slate-200 rounded-xl p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div
+          id="utang-section-khusus"
+          className="bg-white border border-slate-200 rounded-xl p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 scroll-mt-24"
+        >
           <div className="flex items-start gap-3">
             <div className="w-10 h-10 rounded-xl bg-slate-100 text-slate-500 flex items-center justify-center shrink-0">
               <Lock className="w-5 h-5" />

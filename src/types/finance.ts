@@ -187,49 +187,59 @@ export function computeDebtStatus(amount: number, paidAmount: number): DebtStatu
 
 export const DEBT_DAILY_TX_PREFIX = 'daily_debt_';
 export const DEBT_KHUSUS_TX_PREFIX = 'monthly_dir_debt_';
+export const DEBT_BORROW_CATEGORY = 'Pinjaman / Utang';
+export const DEBT_REPAY_CATEGORY = 'Pembayaran Utang';
 
-export function isDebtTransaction(tx: { id?: string; category?: string }): boolean {
+export const DEBT_CATEGORY_ALIASES = new Set<string>([
+  DEBT_BORROW_CATEGORY.toLowerCase(),
+  DEBT_REPAY_CATEGORY.toLowerCase(),
+]);
+
+export function isDebtCategoryName(raw?: string): boolean {
+  return DEBT_CATEGORY_ALIASES.has((raw || '').trim().toLowerCase());
+}
+
+function hasDebtLink(tx: { id?: string; referenceNo?: string }): boolean {
   const id = tx.id || '';
-  if (id.startsWith(DEBT_DAILY_TX_PREFIX) || id.startsWith(DEBT_KHUSUS_TX_PREFIX)) {
-    return true;
-  }
-  const cat = (tx.category || '').trim().toLowerCase();
-  return cat === 'pinjaman / utang' || cat === 'pembayaran utang';
+  const ref = (tx.referenceNo || '').trim();
+  return (
+    id.startsWith(DEBT_DAILY_TX_PREFIX) ||
+    id.startsWith(DEBT_KHUSUS_TX_PREFIX) ||
+    ref.startsWith('debt_')
+  );
+}
+
+export function isDebtTransaction(tx: {
+  id?: string;
+  type?: string;
+  category?: string;
+  referenceNo?: string;
+}): boolean {
+  return isDebtBorrowTransaction(tx) || isDebtRepayTransaction(tx);
 }
 
 export function isDebtBorrowTransaction(tx: {
   id?: string;
   type?: string;
   category?: string;
+  referenceNo?: string;
 }): boolean {
+  if (tx.type === 'pengeluaran') return false;
   const id = tx.id || '';
-  const cat = (tx.category || '').trim().toLowerCase();
-  if (cat === 'pinjaman / utang') return true;
-  if (
-    (id.startsWith(DEBT_DAILY_TX_PREFIX) || id.startsWith(DEBT_KHUSUS_TX_PREFIX)) &&
-    !id.includes('_debt_pay_') &&
-    tx.type !== 'pengeluaran'
-  ) {
-    return true;
-  }
-  return false;
+  if (id.includes('_debt_pay_')) return false;
+  return hasDebtLink(tx);
 }
 
 export function isDebtRepayTransaction(tx: {
   id?: string;
   type?: string;
   category?: string;
+  referenceNo?: string;
 }): boolean {
+  if (tx.type === 'pemasukan') return false;
   const id = tx.id || '';
-  const cat = (tx.category || '').trim().toLowerCase();
-  if (cat === 'pembayaran utang') return true;
-  if (
-    (id.startsWith(DEBT_DAILY_TX_PREFIX) || id.startsWith(DEBT_KHUSUS_TX_PREFIX)) &&
-    (id.includes('_debt_pay_') || tx.type === 'pengeluaran')
-  ) {
-    return true;
-  }
-  return false;
+  if (id.includes('_debt_pay_')) return true;
+  return hasDebtLink(tx) && tx.type === 'pengeluaran';
 }
 
 export interface UserWithPrivate extends UserProfile {

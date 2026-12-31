@@ -16,6 +16,7 @@ const IS_PROD = process.env.NODE_ENV === 'production';
 const COOKIE_NAME = 'tiki_plw_session';
 const SESSION_IDLE_MS = 6 * 60 * 60 * 1000; // 6 hours
 const TRASH_RETENTION_MS = 5 * 24 * 60 * 60 * 1000; // 5 days
+const DEFAULT_BRANCH = 'Agen Utama Kota Palu';
 
 const DATA_DIR = process.env.DATA_DIR
   ? path.resolve(process.env.DATA_DIR)
@@ -935,23 +936,48 @@ async function listFirestoreCollectionWithToken(
   collectionName: string,
   idToken: string,
   pageSize = 200
-): Promise<{ ok: boolean; status: number; docs: Record<string, unknown>[] }> {
+): Promise<{ ok: boolean; status: number; docs: Record<string, unknown>[]; errorDetail?: string }> {
   const base = firestoreBaseUrl();
-  if (!base || !idToken) return { ok: false, status: 500, docs: [] };
+  if (!base || !idToken) {
+    return { ok: false, status: 500, docs: [], errorDetail: 'Missing Firestore config or token' };
+  }
+  const safeLimit = Math.min(300, Math.max(1, pageSize));
   try {
-    const resp = await fetch(`${base}/${collectionName}?pageSize=${Math.min(300, Math.max(1, pageSize))}`, {
-      method: 'GET',
-      headers: { Authorization: `Bearer ${idToken}` },
+    // Use :runQuery so Firestore Enterprise evaluates rules identically to the JS SDK limit() query
+    const resp = await fetch(`${base}:runQuery`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${idToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        structuredQuery: {
+          from: [{ collectionId: collectionName }],
+          limit: safeLimit,
+        },
+      }),
     });
-    if (!resp.ok) return { ok: false, status: resp.status, docs: [] };
-    const json = (await resp.json()) as { documents?: unknown[] };
-    const rawDocs = Array.isArray(json.documents) ? json.documents : [];
+    if (!resp.ok) {
+      let errorDetail = '';
+      try {
+        const errText = await resp.text();
+        errorDetail = errText.slice(0, 300);
+        console.warn(`[cloud-sync] runQuery ${collectionName} failed (${resp.status}):`, errorDetail);
+      } catch {
+        // Ignore body parse error
+      }
+      return { ok: false, status: resp.status, docs: [], errorDetail };
+    }
+    const rows = (await resp.json()) as Array<{ document?: unknown }>;
+    const rawDocs = Array.isArray(rows) ? rows.map((r) => r.document).filter(Boolean) : [];
     const docs = rawDocs
       .map((d) => decodeFirestoreDoc(d))
       .filter((d): d is Record<string, unknown> => Boolean(d));
     return { ok: true, status: 200, docs };
-  } catch {
-    return { ok: false, status: 502, docs: [] };
+  } catch (err) {
+    const errorDetail = err instanceof Error ? err.message : String(err);
+    console.warn(`[cloud-sync] runQuery ${collectionName} exception:`, errorDetail);
+    return { ok: false, status: 502, docs: [], errorDetail };
   }
 }
 
@@ -1535,12 +1561,44 @@ app.post(
     const isPlainObj = (v: unknown): v is Record<string, unknown> =>
       Boolean(v) && typeof v === 'object' && !Array.isArray(v);
 
-    // Merge accounts safely (preserve built-in IDs/roles and never drop current session actor)
+    const normalizeBranchName = (raw: unknown): string => {
+      const s = typeof raw === 'string' ? raw.trim() : '';
+      if (!s || s.toLowerCase() === 'cabang utama kota palu') return DEFAULT_BRANCH;
+      return s.slice(0, 80);
+    };
+
+    const normalizeTxRecord = (tx: Record<string, unknown>): Record<string, unknown> => {
+      const next: Record<string, unknown> = { ...tx };
+      if ('branch' in next || typeof next.menuId === 'string') {
+        next.branch = normalizeBranchName(next.branch);
+      }
+      return next;
+    };
+
+    const normalizeTrashRecord = (item: Record<string, unknown>): Record<string, unknown> => {
+      const next: Record<string, unknown> = { ...item };
+      if (isPlainObj(next.snapshot)) {
+        next.snapshot = normalizeTxRecord(next.snapshot);
+      }
+      if (Array.isArray(next.relatedSnapshots)) {
+        next.relatedSnapshots = next.relatedSnapshots.map((s) =>
+          isPlainObj(s) ? normalizeTxRecord(s) : s
+        );
+      }
+      return next;
+    };
+
+    // Merge accounts safely:
+    // - Built-in accounts (plw.direktur, plw.naim) keep latest system defaults (passwordHash, role, status, branch)
+    // - Other registered accounts (e.g., wilda.plw19) are preserved intact and normalized to latest branch name
     let restoredAccounts = 0;
     if (rawAccounts.length > 0) {
       const nextById = new Map<string, AccountRecord>();
       for (const existing of accounts) {
-        nextById.set(existing.id, existing);
+        nextById.set(existing.id, {
+          ...existing,
+          branch: normalizeBranchName(existing.branch),
+        });
       }
       for (const raw of rawAccounts) {
         if (!isPlainObj(raw)) continue;
@@ -1548,33 +1606,23 @@ app.post(
         const username = typeof raw.username === 'string' ? raw.username.trim().toLowerCase() : '';
         if (!id || !username) continue;
         const existing = nextById.get(id);
-        if (existing?.isBuiltIn) {
-          const usernameTakenByOther = Array.from(nextById.values()).some(
-            (other) => other.id !== existing.id && other.username === username
-          );
-          nextById.set(id, {
-            ...existing,
-            username: usernameTakenByOther ? existing.username : username,
+        if (existing?.isBuiltIn || isBuiltInAccountId(id)) {
+          const target = existing;
+          if (!target) continue;
+          nextById.set(target.id, {
+            ...target,
+            // Preserve latest built-in username, role, status, passwordHash, and Agen Utama Kota Palu branch
             displayName:
-              typeof raw.displayName === 'string' && raw.displayName.trim()
+              target.displayName ||
+              (typeof raw.displayName === 'string' && raw.displayName.trim()
                 ? raw.displayName.trim().slice(0, 100)
-                : existing.displayName,
-            branch:
-              typeof raw.branch === 'string' && raw.branch.trim()
-                ? raw.branch.trim().slice(0, 80)
-                : existing.branch,
-            department:
-              typeof raw.department === 'string' && raw.department.trim()
-                ? raw.department.trim().slice(0, 80)
-                : existing.department,
-            avatarUrl: typeof raw.avatarUrl === 'string' ? raw.avatarUrl : existing.avatarUrl,
-            googleEmail: typeof raw.googleEmail === 'string' ? raw.googleEmail : existing.googleEmail,
-            googleUid: typeof raw.googleUid === 'string' ? raw.googleUid : existing.googleUid,
-            preferences: isPlainObj(raw.preferences) ? (raw.preferences as AccountPreferences) : existing.preferences,
-            passwordHash:
-              typeof raw.passwordHash === 'string' && raw.passwordHash.includes(':')
-                ? raw.passwordHash
-                : existing.passwordHash,
+                : target.displayName),
+            branch: DEFAULT_BRANCH,
+            department: target.department,
+            avatarUrl: target.avatarUrl || (typeof raw.avatarUrl === 'string' ? raw.avatarUrl : undefined),
+            googleEmail: target.googleEmail || (typeof raw.googleEmail === 'string' ? raw.googleEmail : undefined),
+            googleUid: target.googleUid || (typeof raw.googleUid === 'string' ? raw.googleUid : undefined),
+            preferences: target.preferences || (isPlainObj(raw.preferences) ? (raw.preferences as AccountPreferences) : undefined),
             updatedAt: new Date().toISOString(),
           });
           restoredAccounts += 1;
@@ -1583,13 +1631,22 @@ app.post(
           ((typeof raw.passwordHash === 'string' && raw.passwordHash.includes(':')) ||
             (typeof raw.googleUid === 'string' && raw.googleUid.trim()))
         ) {
-          nextById.set(id, raw as unknown as AccountRecord);
+          nextById.set(id, {
+            ...(raw as unknown as AccountRecord),
+            id,
+            username,
+            branch: normalizeBranchName(raw.branch),
+            isBuiltIn: false,
+          });
           restoredAccounts += 1;
         } else if (existing) {
           nextById.set(id, {
             ...existing,
             ...(raw as unknown as AccountRecord),
             id: existing.id,
+            username,
+            branch: normalizeBranchName(raw.branch),
+            isBuiltIn: false,
             updatedAt: new Date().toISOString(),
           });
           restoredAccounts += 1;
@@ -1599,9 +1656,13 @@ app.post(
       saveAccounts();
     }
 
-    const nextTx = isPlainObj(rawFinance.transactions)
+    const nextTxRaw = isPlainObj(rawFinance.transactions)
       ? (rawFinance.transactions as Record<string, Record<string, unknown>>)
       : financeStore.transactions;
+    const nextTx: Record<string, Record<string, unknown>> = {};
+    for (const [k, v] of Object.entries(nextTxRaw)) {
+      nextTx[k] = isPlainObj(v) ? normalizeTxRecord(v) : v;
+    }
     const nextCompanies = isPlainObj(rawFinance.corporateCompanies)
       ? (rawFinance.corporateCompanies as Record<string, Record<string, unknown>>)
       : financeStore.corporateCompanies;
@@ -1611,9 +1672,13 @@ app.post(
     const nextDebts = isPlainObj(rawFinance.debts)
       ? (rawFinance.debts as Record<string, Record<string, unknown>>)
       : financeStore.debts;
-    const nextTrash = isPlainObj(rawFinance.trashItems)
+    const nextTrashRaw = isPlainObj(rawFinance.trashItems)
       ? (rawFinance.trashItems as Record<string, Record<string, unknown>>)
       : financeStore.trashItems;
+    const nextTrash: Record<string, Record<string, unknown>> = {};
+    for (const [k, v] of Object.entries(nextTrashRaw)) {
+      nextTrash[k] = isPlainObj(v) ? normalizeTrashRecord(v) : v;
+    }
 
     financeStore = {
       transactions: { ...financeStore.transactions, ...nextTx },
@@ -2929,13 +2994,39 @@ app.post('/api/accounts/reconcile-from-cloud', checkCsrf, async (req, res) => {
     const emailLower = (googleUser.email || '').trim().toLowerCase();
     const isBootstrap =
       emailLower === 'frzznaim@gmail.com' || emailLower === 'frzzberkas@gmail.com';
+    const rawMsg = (() => {
+      if (!listAcc.errorDetail) return '';
+      try {
+        const parsed = JSON.parse(listAcc.errorDetail) as { error?: { message?: string } };
+        return typeof parsed?.error?.message === 'string' ? parsed.error.message.trim() : '';
+      } catch {
+        return '';
+      }
+    })();
+    let probeNote = '';
+    if (listAcc.status === 403) {
+      const [probeMenus, probeTx, probeOwnUser] = await Promise.all([
+        listFirestoreCollectionWithToken('menus', idToken, 1),
+        listFirestoreCollectionWithToken('transactions', idToken, 1),
+        fetchFirestoreDocWithToken('users', googleUser.localId, idToken),
+      ]);
+      const probeParts = [
+        `menus:${probeMenus.ok ? 'OK' : probeMenus.status}`,
+        `transactions:${probeTx.ok ? 'OK' : probeTx.status}`,
+        `users/self:${probeOwnUser ? 'OK' : 'NO'}`,
+        `email_verified:${googleUser.emailVerified ? 'true' : 'false'}`,
+      ];
+      probeNote = ` [${probeParts.join(', ')}]`;
+      console.warn(`[cloud-sync] appAccounts 403 probe for ${googleUser.email}:`, probeParts.join(', '));
+    }
+    const detailSuffix = rawMsg ? ` (${rawMsg})` : '';
     res.status(listAcc.status === 403 ? 403 : 502).json({
       error:
         listAcc.status === 403
           ? isBootstrap
-            ? `Email ${googleUser.email} sudah Admin, tetapi Firestore Rules terbaru belum dipublikasikan di Firebase Console (project polished-standard-ltpdm). Silakan salin & Publish isi file firestore.rules.`
+            ? `Email ${googleUser.email} sudah Admin, tetapi Firestore menolak pembacaan appAccounts${detailSuffix}. Pastikan Rules terbaru sudah aktif di database ${firebaseDatabaseId}.${probeNote}`
             : `Akun Google (${googleUser.email}) belum memiliki izin Admin di Cloud Firestore Rules. Hubungkan dengan frzznaim@gmail.com / frzzberkas@gmail.com atau beri izin Admin pada /admins/${googleUser.localId}.`
-          : 'Gagal membaca daftar akun dari Cloud Firestore.',
+          : `Gagal membaca daftar akun dari Cloud Firestore${detailSuffix}.`,
     });
     return;
   }
@@ -4112,6 +4203,54 @@ app.post('/api/data/categories', checkCsrf, (req, res) => {
     ok: true,
     scope,
     categories: scope === 'khusus' ? financeStore.customKhususCategories : financeStore.customDailyCategories,
+  });
+});
+
+app.delete('/api/data/categories', checkCsrf, (req, res) => {
+  const user = requireApprovedSession(req, res);
+  if (!user) return;
+  const b = (req.body || {}) as { scope?: unknown; name?: unknown };
+  const scope = b.scope === 'khusus' ? 'khusus' : b.scope === 'daily' ? 'daily' : null;
+  if (!scope) {
+    res.status(400).json({ error: 'Scope kategori tidak valid.' });
+    return;
+  }
+  if (scope === 'khusus' && !canUserAccessRoute(user, 'khusus')) {
+    res.status(403).json({ error: 'Anda tidak memiliki akses ke Keuangan Khusus.' });
+    return;
+  }
+  const name = typeof b.name === 'string' ? b.name.trim() : '';
+  if (!name) {
+    res.status(400).json({ error: 'Nama kategori tidak boleh kosong.' });
+    return;
+  }
+  const lower = name.toLowerCase();
+  const current =
+    scope === 'khusus' ? financeStore.customKhususCategories : financeStore.customDailyCategories;
+  const next = current.filter((c) => c.trim().toLowerCase() !== lower);
+  if (next.length !== current.length) {
+    if (scope === 'khusus') {
+      financeStore.customKhususCategories = next;
+    } else {
+      financeStore.customDailyCategories = next;
+    }
+    saveFinanceStore();
+    broadcastLiveEvent(
+      'categories:updated',
+      {
+        scope,
+        categories: next,
+        actorId: user.id,
+        actorName: user.displayName,
+        updatedAt: financeStore.updatedAt,
+      },
+      { requireKhusus: scope === 'khusus' }
+    );
+  }
+  res.json({
+    ok: true,
+    scope,
+    categories: next,
   });
 });
 

@@ -39,6 +39,10 @@ import {
   restoreFullBackupServer,
   type FullBackupPayload,
 } from '../lib/serverSync';
+import {
+  syncBackupFinanceStoreToFirestore,
+  type FailedSyncItem,
+} from '../lib/firestoreService';
 
 type SettingsTab = 'profil' | 'keamanan' | 'preferensi' | 'akses';
 
@@ -92,6 +96,8 @@ export function SettingsView({
   const [sessionIdleHours, setSessionIdleHours] = useState(6);
   const [exportingBackup, setExportingBackup] = useState(false);
   const [restoringBackup, setRestoringBackup] = useState(false);
+  const [syncingToCloud, setSyncingToCloud] = useState(false);
+  const [failedCloudItems, setFailedCloudItems] = useState<FailedSyncItem[]>([]);
   const [fullAccessReason, setFullAccessReason] = useState('');
   const [busyFullAccess, setBusyFullAccess] = useState(false);
 
@@ -1182,11 +1188,20 @@ export function SettingsView({
                         const rawText = await file.text();
                         const parsed = JSON.parse(rawText) as FullBackupPayload;
                         const res = await restoreFullBackupServer(parsed);
+                        let cloudNote = '';
+                        if (firebaseLinked && firebaseUser?.uid && parsed.financeStore) {
+                          const cloudRes = await syncBackupFinanceStoreToFirestore(
+                            parsed.financeStore,
+                            firebaseUser.uid,
+                            sessionUser.displayName
+                          );
+                          cloudNote = ` • Cloud Firestore: +${cloudRes.pushedTransactions} transaksi, +${cloudRes.pushedDebts} utang, +${cloudRes.pushedTrash} sampah${cloudRes.failedCount > 0 ? ` (${cloudRes.failedCount} gagal)` : ''}`;
+                        }
                         onToast(
-                          `Cadangan dipulihkan: ${res.restoredAccounts} akun, ${res.restoredTransactions} transaksi, ${res.restoredDebts} utang. Memuat ulang halaman...`,
+                          `Cadangan dipulihkan: ${res.restoredAccounts} akun, ${res.restoredTransactions} transaksi, ${res.restoredDebts} utang${cloudNote}. Memuat ulang halaman...`,
                           'success'
                         );
-                        window.setTimeout(() => window.location.reload(), 1200);
+                        window.setTimeout(() => window.location.reload(), 1500);
                       } catch (err) {
                         onToast(
                           err instanceof Error
@@ -1200,7 +1215,74 @@ export function SettingsView({
                     }}
                   />
                 </label>
+
+                {firebaseLinked && firebaseUser?.uid && (
+                  <button
+                    type="button"
+                    disabled={syncingToCloud || restoringBackup || exportingBackup}
+                    onClick={async () => {
+                      setSyncingToCloud(true);
+                      setFailedCloudItems([]);
+                      try {
+                        const backup = await exportFullBackupServer();
+                        const cloudRes = await syncBackupFinanceStoreToFirestore(
+                          backup.financeStore,
+                          firebaseUser.uid,
+                          sessionUser.displayName
+                        );
+                        setFailedCloudItems(cloudRes.failedItems);
+                        const addedTotal =
+                          cloudRes.pushedTransactions +
+                          cloudRes.pushedDebts +
+                          cloudRes.pushedCompanies +
+                          cloudRes.pushedNotes +
+                          cloudRes.pushedTrash;
+                        if (addedTotal === 0 && !cloudRes.mergedLists && cloudRes.failedCount === 0) {
+                          onToast('Semua data server sudah tersedia di Cloud Firestore.', 'success');
+                        } else {
+                          onToast(
+                            `Tersinkron ke Cloud Firestore: +${cloudRes.pushedTransactions} transaksi, +${cloudRes.pushedDebts} utang, +${cloudRes.pushedNotes} catatan, +${cloudRes.pushedTrash} sampah${cloudRes.skippedExisting > 0 ? ` (${cloudRes.skippedExisting} sudah ada)` : ''}${cloudRes.failedCount > 0 ? ` • ${cloudRes.failedCount} gagal` : ''}.`,
+                            cloudRes.failedCount > 0 ? 'error' : 'success'
+                          );
+                        }
+                      } catch (err) {
+                        onToast(
+                          err instanceof Error
+                            ? err.message
+                            : 'Gagal mengirim data server ke Cloud Firestore.',
+                          'error'
+                        );
+                      } finally {
+                        setSyncingToCloud(false);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-bold cursor-pointer transition-colors"
+                  >
+                    {syncingToCloud ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <RefreshCw className="w-3.5 h-3.5" />
+                    )}
+                    Kirim Data Server ke Cloud
+                  </button>
+                )}
               </div>
+
+              {failedCloudItems.length > 0 && (
+                <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-900 space-y-1.5">
+                  <div className="font-bold flex items-center gap-1.5">
+                    <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
+                    Rincian {failedCloudItems.length} item yang gagal dikirim ke Cloud Firestore:
+                  </div>
+                  <ul className="list-disc pl-5 space-y-1 font-mono text-[11px] break-all">
+                    {failedCloudItems.map((item, idx) => (
+                      <li key={`${item.path}/${item.id}/${idx}`}>
+                        <span className="font-bold">{item.path}/{item.id}</span>: {item.reason}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
             </div>
           )}
         </div>

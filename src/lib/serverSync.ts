@@ -581,6 +581,23 @@ export async function addCustomCategoryServer(
   return Array.isArray(data.categories) ? data.categories : [];
 }
 
+export async function deleteCustomCategoryServer(
+  scope: 'daily' | 'khusus',
+  name: string
+): Promise<string[]> {
+  const resp = await fetch('/api/data/categories', {
+    method: 'DELETE',
+    headers: buildJsonHeaders(),
+    credentials: 'include',
+    body: JSON.stringify({ scope, name }),
+  });
+  if (!resp.ok) {
+    throw new Error(await parseError(resp, 'Gagal menghapus kategori.'));
+  }
+  const data = (await resp.json()) as { categories: string[] };
+  return Array.isArray(data.categories) ? data.categories : [];
+}
+
 export async function addCustomSubAgenServer(name: string): Promise<string[]> {
   const resp = await fetch('/api/data/sub-agens', {
     method: 'POST',

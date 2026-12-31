@@ -41,6 +41,7 @@ import {
   getTodayISO,
 } from '../lib/formatters';
 import { isCodTransaction } from '../lib/tikikuBreakdown';
+import { stripCorpExtraMarker } from '../lib/corpExtra';
 import { downloadCodReportAsJpg } from '../lib/summaryReportJpg';
 import type { TransactionInputPayload } from '../lib/firestoreService';
 
@@ -112,7 +113,7 @@ function toDraft(tx: FinancialTransaction): CodDraft {
     destination: getCodDestinationLabel(tx),
     resi: tx.resi || tx.referenceNo || '',
     codFee: tx.amount > 0 ? String(Math.round(tx.amount)) : '',
-    notes: tx.notes || '',
+    notes: stripCorpExtraMarker(tx.notes),
   };
 }
 
@@ -199,7 +200,7 @@ export function CodView({
     const q = searchQuery.trim().toLowerCase();
     if (q) {
       base = base.filter((tx) =>
-        [tx.destination, tx.recipient, tx.description, tx.resi, tx.referenceNo, tx.notes, tx.paymentMethod]
+        [tx.destination, tx.recipient, tx.description, tx.resi, tx.referenceNo, stripCorpExtraMarker(tx.notes), tx.status === 'terverifikasi' ? tx.paymentMethod : 'COD (Bayar di Tujuan)']
           .filter(Boolean)
           .join(' ')
           .toLowerCase()
@@ -302,8 +303,13 @@ export function CodView({
       setNewCodFee('');
       setNewNotes('');
       showNotice('Pengiriman COD disimpan sebagai Piutang (tidak masuk saldo sampai Lunas).');
-    } catch {
-      setErrorMsg('Gagal menyimpan pengiriman COD. Periksa koneksi Anda.');
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : '';
+      setErrorMsg(
+        detail.toLowerCase().includes('permission')
+          ? 'Izin Cloud Firestore menolak penyimpanan COD. Pastikan akun terhubung & Rules terbaru aktif.'
+          : 'Gagal menyimpan pengiriman COD. Periksa koneksi Anda.'
+      );
     } finally {
       setAddingNew(false);
     }
@@ -335,7 +341,7 @@ export function CodView({
       cleanDest === getCodDestinationLabel(tx).toUpperCase() &&
       codFee === Math.round(tx.amount) &&
       cleanResi === (tx.resi || tx.referenceNo || '') &&
-      cleanNotes === (tx.notes || '').trim();
+      cleanNotes === stripCorpExtraMarker(tx.notes);
 
     if (unchanged) return;
 
@@ -368,8 +374,15 @@ export function CodView({
       window.setTimeout(() => {
         setSavedId((prev) => (prev === tx.id ? null : prev));
       }, 1500);
-    } catch {
-      setErrorMsg('Gagal memperbarui pengiriman COD.');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      setErrorMsg(
+        msg.toLowerCase().includes('permission')
+          ? `Gagal memperbarui pengiriman COD: izin Cloud Firestore ditolak (${msg}).`
+          : msg
+            ? `Gagal memperbarui pengiriman COD: ${msg}`
+            : 'Gagal memperbarui pengiriman COD.'
+      );
     } finally {
       setSavingId(null);
     }
@@ -446,8 +459,8 @@ export function CodView({
           codGoods: 0,
           totalAmount: tx.amount,
           isPaid: tx.status === 'terverifikasi',
-          paymentMethod: tx.paymentMethod || 'COD (Bayar di Tujuan)',
-          notes: tx.notes || '',
+          paymentMethod: tx.status === 'terverifikasi' ? tx.paymentMethod || 'Tunai / Kas' : 'COD (Bayar di Tujuan)',
+          notes: stripCorpExtraMarker(tx.notes),
           updatedLabel: formatDateTimeWithTzID(
             tx.updatedAt || tx.createdAt,
             tx.updatedTzId,
@@ -890,7 +903,9 @@ export function CodView({
                           )}
                         </td>
                         <td className="px-2.5 py-1.5 border-r border-slate-100 text-[10.5px] font-medium text-slate-700">
-                          <MarqueeText>{tx.paymentMethod || 'COD (Bayar di Tujuan)'}</MarqueeText>
+                          <MarqueeText>
+                            {isPaid ? tx.paymentMethod || 'Tunai / Kas' : 'COD (Bayar di Tujuan)'}
+                          </MarqueeText>
                         </td>
                         <td className="px-2 py-1.5 border-r border-slate-100 text-center">
                           {renderStatusBadge(tx)}

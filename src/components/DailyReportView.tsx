@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { KpiCard, PiutangKpiCard } from './KpiCard';
 import { AppModal } from './AppModal';
+import { ManageCategoriesModal } from './ManageCategoriesModal';
 import { UserAvatarChip } from './UserAvatarChip';
 import { MarqueeText } from './MarqueeText';
 import { onAuthStateChanged } from 'firebase/auth';
@@ -35,6 +36,7 @@ import {
   getCategorySortRank,
   getDebtRemainingAmount,
   isDebtBorrowTransaction,
+  isDebtCategoryName,
   isDebtRepayTransaction,
   isDebtTransaction,
   type DailyNote,
@@ -94,9 +96,10 @@ interface DailyReportViewProps {
   onUpdateStatus: (txId: string, status: TransactionStatus) => Promise<void>;
   onOpenCorporate: () => void;
   onOpenCod?: () => void;
-  onOpenUtang?: () => void;
+  onOpenUtang?: (focus?: { scope?: 'daily' | 'khusus'; debtId?: string }) => void;
   customCategories?: string[];
   onAddCustomCategory?: (name: string) => Promise<void>;
+  onDeleteCustomCategory?: (name: string) => Promise<void>;
   debts?: DebtRecord[];
   onCreateDebt?: (payload: CreateDebtPayload) => Promise<void>;
   firebaseLinked?: boolean;
@@ -179,6 +182,7 @@ export function DailyReportView({
   onOpenUtang,
   customCategories = [],
   onAddCustomCategory,
+  onDeleteCustomCategory,
   debts = [],
   onCreateDebt,
   firebaseLinked = true,
@@ -192,6 +196,7 @@ export function DailyReportView({
   const [savingKey, setSavingKey] = useState<string | null>(null);
   const [savedKey, setSavedKey] = useState<string | null>(null);
   const [rowError, setRowError] = useState<string | null>(null);
+  const [showManageCats, setShowManageCats] = useState(false);
   const [confirmDeleteTx, setConfirmDeleteTx] = useState<FinancialTransaction | null>(null);
   const [confirmResetLabel, setConfirmResetLabel] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
@@ -403,7 +408,14 @@ export function DailyReportView({
     const pushUnique = (raw: string) => {
       const trimmed = raw.trim();
       const lower = trimmed.toLowerCase();
-      if (!trimmed || lower === 'lain-lain' || PINNED_CATEGORY_ALIASES.has(lower)) return;
+      if (
+        !trimmed ||
+        lower === 'lain-lain' ||
+        PINNED_CATEGORY_ALIASES.has(lower) ||
+        isDebtCategoryName(lower)
+      ) {
+        return;
+      }
       if (seen.has(lower)) return;
       seen.add(lower);
       list.push(trimmed);
@@ -414,6 +426,16 @@ export function DailyReportView({
     for (const tx of transactions) pushUnique(tx.category);
     return list;
   }, [dailyMenu, customCategories, transactions]);
+
+  const categoryUsageCounts = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const tx of transactions) {
+      const k = (tx.category || '').trim().toLowerCase();
+      if (!k) continue;
+      map.set(k, (map.get(k) || 0) + 1);
+    }
+    return map;
+  }, [transactions]);
 
   const handleConfirmCustomCategory = (
     tx?: FinancialTransaction,
@@ -429,6 +451,10 @@ export function DailyReportView({
     const cleaned = customCatDraft.trim().slice(0, 80);
     if (cleaned.length < 2) {
       setRowError('Nama kategori baru minimal 2 karakter.');
+      return;
+    }
+    if (isDebtCategoryName(cleaned)) {
+      setRowError('Kategori Pinjaman / Utang dan Pembayaran Utang hanya dikelola dari menu Utang.');
       return;
     }
     const existing = categoryOptions.find((c) => c.toLowerCase() === cleaned.toLowerCase());
@@ -1180,6 +1206,7 @@ export function DailyReportView({
               notes: tx.notes,
               status: tx.status,
               paymentMethod: tx.paymentMethod,
+              referenceNo: tx.referenceNo,
               type: tx.type,
               amount: tx.amount,
             };
@@ -1194,6 +1221,7 @@ export function DailyReportView({
               notes: tx.notes,
               status: tx.status,
               paymentMethod: tx.paymentMethod,
+              referenceNo: tx.referenceNo,
               type: tx.type,
               amount: tx.amount,
             };
@@ -1477,7 +1505,7 @@ export function DailyReportView({
           tone={unpaidDailyDebt.total > 0 ? 'rose' : 'slate'}
           label="Saldo Utang Harian"
           value={formatRupiah(unpaidDailyDebt.total)}
-          onClick={() => onOpenUtang?.()}
+          onClick={() => onOpenUtang?.({ scope: 'daily' })}
           sub={
             unpaidDailyDebt.count > 0
               ? `${unpaidDailyDebt.count} belum lunas${
@@ -2165,7 +2193,15 @@ export function DailyReportView({
                       <td className="px-1.5 py-2 text-center whitespace-nowrap no-print">
                         <button
                           type="button"
-                          onClick={() => onOpenUtang?.()}
+                          onClick={() => {
+                            const ref = (tx.referenceNo || '').trim();
+                            const derivedDebtId = ref.startsWith('debt_')
+                              ? ref
+                              : tx.id.startsWith('daily_debt_') && !tx.id.includes('_pay_')
+                                ? `debt_${tx.id}`
+                                : undefined;
+                            onOpenUtang?.({ scope: 'daily', debtId: derivedDebtId });
+                          }}
                           className={`inline-flex items-center gap-0.5 px-2 py-1 rounded-md text-[10px] font-bold cursor-pointer transition-colors ${
                             debtBorrow
                               ? 'bg-rose-100 text-rose-800 hover:bg-rose-200'
@@ -2276,6 +2312,10 @@ export function DailyReportView({
                               setRowError(null);
                               return;
                             }
+                            if (nextVal === '__MANAGE_CATEGORIES__') {
+                              setShowManageCats(true);
+                              return;
+                            }
                             setDraftField(tx.id, 'category', nextVal);
                             const inVal = parseDigits(draft.pemasukan);
                             const outVal = parseDigits(draft.pengeluaran);
@@ -2317,6 +2357,9 @@ export function DailyReportView({
                           )}
                           {canEdit && (
                             <option value="__NEW_CATEGORY__">+ Tambah Kategori Baru...</option>
+                          )}
+                          {canEdit && onDeleteCustomCategory && customCategories.length > 0 && (
+                            <option value="__MANAGE_CATEGORIES__">Hapus Kategori Tambahan...</option>
                           )}
                         </select>
                       )}
@@ -2576,6 +2619,8 @@ export function DailyReportView({
                           setAddingCatFor('new');
                           setCustomCatDraft('');
                           setRowError(null);
+                        } else if (e.target.value === '__MANAGE_CATEGORIES__') {
+                          setShowManageCats(true);
                         } else {
                           setNewCategory(e.target.value);
                         }
@@ -2588,6 +2633,9 @@ export function DailyReportView({
                         </option>
                       ))}
                       <option value="__NEW_CATEGORY__">+ Tambah Kategori Baru...</option>
+                      {onDeleteCustomCategory && customCategories.length > 0 && (
+                        <option value="__MANAGE_CATEGORIES__">Hapus Kategori Tambahan...</option>
+                      )}
                     </select>
                   )}
                   <div className="px-2 pb-1.5 pt-0.5 border-t border-slate-200/70 bg-white/85">
@@ -3032,6 +3080,20 @@ export function DailyReportView({
             </div>
           </div>
         </AppModal>
+      )}
+      {showManageCats && onDeleteCustomCategory && (
+        <ManageCategoriesModal
+          title="Kelola Kategori Harian"
+          customCategories={customCategories}
+          usageCounts={categoryUsageCounts}
+          onDeleteCategory={async (name) => {
+            await onDeleteCustomCategory(name);
+            if (newCategory.trim().toLowerCase() === name.trim().toLowerCase()) {
+              setNewCategory(DAILY_EXTRA_CATEGORIES[0]);
+            }
+          }}
+          onClose={() => setShowManageCats(false)}
+        />
       )}
     </div>
   );

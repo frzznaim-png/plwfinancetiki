@@ -33,7 +33,7 @@ import { CorporateView } from './components/CorporateView';
 import { CodView } from './components/CodView';
 import { SubAgenView } from './components/SubAgenView';
 import { KeuanganKhususView } from './components/KeuanganKhususView';
-import { UtangView } from './components/UtangView';
+import { UtangView, type UtangFocusTarget } from './components/UtangView';
 import { MonthlyReportView } from './components/MonthlyReportView';
 import { AnnualReportView } from './components/AnnualReportView';
 import { SettingsView } from './components/SettingsView';
@@ -64,16 +64,20 @@ import {
   createDebtInFirestore,
   createTransaction,
   deleteCorporateCompany,
+  deleteCustomCategoryInFirestore,
   deleteCustomSubAgenInFirestore,
   deleteDebtPaymentInFirestore,
   deleteDebtToTrashInFirestore,
   deleteTransactionToTrashInFirestore,
   hydrateFirestoreDebt,
   sortTransactionsDesc,
+  summarizeBackupFinanceStore,
+  syncBackupFinanceStoreToFirestore,
   updateCorporateCompany,
   updateDebtStatusInFirestore,
   updateTransaction,
   updateTransactionStatus,
+  type FinanceStoreSummary,
 } from './lib/firestoreService';
 import {
   addCustomCategoryServer,
@@ -86,8 +90,10 @@ import {
   deleteCorporateCompanyServer,
   deleteDebtPaymentServer,
   deleteDebtServer,
+  deleteCustomCategoryServer,
   deleteCustomSubAgenServer,
   deleteTransactionServer,
+  exportFullBackupServer,
   fetchServerSnapshot,
   saveDailyNoteServer,
   updateCorporateCompanyServer,
@@ -437,6 +443,26 @@ function WorkspaceShell() {
   const [debts, setDebts] = useState<DebtRecord[]>([]);
   const [txLoading, setTxLoading] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
+  const [serverRecoverySummary, setServerRecoverySummary] = useState<FinanceStoreSummary | null>(null);
+  const [missingServerTxCount, setMissingServerTxCount] = useState(0);
+  const [pushingServerToCloud, setPushingServerToCloud] = useState(false);
+  const [utangFocus, setUtangFocus] = useState<UtangFocusTarget | null>(null);
+  const checkedServerRecoveryRef = useRef(false);
+  const skipNextScrollTopRef = useRef(false);
+
+  const openUtangWithFocus = useCallback((focus?: { scope?: 'daily' | 'khusus'; debtId?: string }) => {
+    skipNextScrollTopRef.current = true;
+    setUtangFocus({ scope: focus?.scope, debtId: focus?.debtId, ts: Date.now() });
+    setActiveRoute('utang');
+  }, []);
+
+  useEffect(() => {
+    if (skipNextScrollTopRef.current) {
+      skipNextScrollTopRef.current = false;
+      return;
+    }
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }, [activeRoute]);
 
   const [toast, setToast] = useState<{ message: string; tone: 'success' | 'error' } | null>(null);
   const prevPendingRef = useRef(0);
@@ -706,6 +732,49 @@ function WorkspaceShell() {
     refreshAvatars,
     showToast,
   ]);
+
+  // Detect once if Cloud Firestore is empty OR missing server backup transactions (e.g., 3 COD rows)
+  useEffect(() => {
+    if (!authReady || !sessionUser || !firebaseLinked || !(isDirektur || isAdmin)) {
+      setServerRecoverySummary(null);
+      setMissingServerTxCount(0);
+      return;
+    }
+    if (txLoading) return;
+    if (checkedServerRecoveryRef.current) return;
+    checkedServerRecoveryRef.current = true;
+    const cloudTxIds = new Set(transactions.map((t) => t.id));
+    void exportFullBackupServer()
+      .then((backup) => {
+        const summary = summarizeBackupFinanceStore(backup.financeStore);
+        const serverTxMap =
+          backup.financeStore?.transactions && typeof backup.financeStore.transactions === 'object'
+            ? (backup.financeStore.transactions as Record<string, { year?: number }>)
+            : {};
+        const missingTxs = Object.entries(serverTxMap).filter(([id, t]) => {
+          const yr = Number(t?.year || 0);
+          return (yr === selectedYear || yr === 0) && !cloudTxIds.has(id);
+        });
+        const total =
+          summary.transactions +
+          summary.debts +
+          summary.companies +
+          summary.dailyNotes +
+          summary.trashItems +
+          summary.categories +
+          summary.subAgens;
+        if (transactions.length === 0 && total > 0) {
+          setServerRecoverySummary(summary);
+          setMissingServerTxCount(missingTxs.length);
+        } else if (missingTxs.length > 0) {
+          setServerRecoverySummary(summary);
+          setMissingServerTxCount(missingTxs.length);
+        }
+      })
+      .catch(() => {
+        // Non-fatal
+      });
+  }, [authReady, sessionUser, firebaseLinked, isDirektur, isAdmin, txLoading, transactions, selectedYear]);
 
   // Fallback snapshot loader when Google Cloud Firestore is not yet linked
   useEffect(() => {
@@ -1150,6 +1219,60 @@ function WorkspaceShell() {
           </div>
         )}
 
+        {firebaseLinked && (isDirektur || isAdmin) && serverRecoverySummary && (transactions.length === 0 || missingServerTxCount > 0) && (
+          <div className="relative z-20 bg-blue-50 border-b border-blue-200 px-4 sm:px-6 lg:px-8 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-blue-950 no-print">
+            <div className="flex items-center gap-2 min-w-0">
+              <AlertCircle className="w-4 h-4 shrink-0 text-[#0040C0]" />
+              <span className="font-medium">
+                {transactions.length === 0
+                  ? `Data cadangan ditemukan di server (${serverRecoverySummary.transactions} transaksi, ${serverRecoverySummary.debts} utang, ${serverRecoverySummary.dailyNotes} catatan, ${serverRecoverySummary.trashItems} sampah, ${serverRecoverySummary.categories} kategori), tetapi Cloud Firestore masih kosong.`
+                  : `Ditemukan ${missingServerTxCount} transaksi di data server (termasuk yang sebelumnya gagal masuk) yang belum tersedia di Cloud Firestore.`}
+              </span>
+            </div>
+            <button
+              type="button"
+              disabled={pushingServerToCloud}
+              onClick={async () => {
+                if (!firebaseUser?.uid) return;
+                setPushingServerToCloud(true);
+                try {
+                  const backup = await exportFullBackupServer();
+                  const res = await syncBackupFinanceStoreToFirestore(
+                    backup.financeStore,
+                    firebaseUser.uid,
+                    effectiveName
+                  );
+                  setServerRecoverySummary(null);
+                  setMissingServerTxCount(0);
+                  if (res.failedItems.length > 0) {
+                    const details = res.failedItems
+                      .map((item) => `${item.path}/${item.id}: ${item.reason}`)
+                      .join(' | ');
+                    setSyncError(`${res.failedItems.length} data gagal dikirim ke Cloud Firestore — ${details}`);
+                  }
+                  showToast(
+                    `Berhasil memindahkan ke Cloud Firestore: ${res.pushedTransactions} transaksi, ${res.pushedDebts} utang, ${res.pushedNotes} catatan, ${res.pushedTrash} sampah${res.failedCount > 0 ? ` (${res.failedCount} gagal: ${res.failedItems.map((f) => `${f.path}/${f.id}`).join(', ')})` : ''}.`,
+                    res.failedCount > 0 ? 'error' : 'success'
+                  );
+                } catch (err) {
+                  showToast(
+                    err instanceof Error
+                      ? err.message
+                      : 'Gagal mengirim data server ke Cloud Firestore.',
+                    'error'
+                  );
+                } finally {
+                  setPushingServerToCloud(false);
+                }
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0040C0] hover:bg-[#002B7F] disabled:opacity-60 text-white font-semibold whitespace-nowrap cursor-pointer"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${pushingServerToCloud ? 'animate-spin' : ''}`} />
+              {pushingServerToCloud ? 'Mengirim ke Cloud...' : 'Kirim Semua ke Cloud Firestore'}
+            </button>
+          </div>
+        )}
+
         {/* Main Content Viewport */}
         <main className="relative z-10 flex-1 px-3 sm:px-4 lg:px-5 py-5 max-w-[1600px] w-full mx-auto">
           <HolidayBannerStrip
@@ -1224,7 +1347,7 @@ function WorkspaceShell() {
                   onUpdateStatus={handleUpdateTxStatus}
                   onOpenCorporate={() => setActiveRoute('corporate')}
                   onOpenCod={() => setActiveRoute('cod')}
-                  onOpenUtang={() => setActiveRoute('utang')}
+                  onOpenUtang={openUtangWithFocus}
                   customCategories={customDailyCategories}
                   onAddCustomCategory={async (name) => {
                     if (firebaseLinked) {
@@ -1234,6 +1357,16 @@ function WorkspaceShell() {
                       const updated = await addCustomCategoryServer('daily', name);
                       setCustomDailyCategories(updated);
                       showToast(`Kategori "${name}" tersimpan & tersinkron ke semua akun.`);
+                    }
+                  }}
+                  onDeleteCustomCategory={async (name) => {
+                    if (firebaseLinked) {
+                      await deleteCustomCategoryInFirestore('daily', name, effectiveUid);
+                      showToast(`Kategori "${name}" dihapus dari daftar dropdown cloud.`);
+                    } else {
+                      const updated = await deleteCustomCategoryServer('daily', name);
+                      setCustomDailyCategories(updated);
+                      showToast(`Kategori "${name}" dihapus dari daftar dropdown.`);
                     }
                   }}
                   debts={debts}
@@ -1408,8 +1541,18 @@ function WorkspaceShell() {
                       showToast(`Kategori khusus "${name}" tersimpan & tersinkron live.`);
                     }
                   }}
+                  onDeleteCustomCategory={async (name) => {
+                    if (firebaseLinked) {
+                      await deleteCustomCategoryInFirestore('khusus', name, effectiveUid);
+                      showToast(`Kategori khusus "${name}" dihapus dari daftar dropdown cloud.`);
+                    } else {
+                      const updated = await deleteCustomCategoryServer('khusus', name);
+                      setCustomKhususCategories(updated);
+                      showToast(`Kategori khusus "${name}" dihapus dari daftar dropdown.`);
+                    }
+                  }}
                   debts={debts}
-                  onOpenUtang={() => setActiveRoute('utang')}
+                  onOpenUtang={openUtangWithFocus}
                   onCreateDebt={async (payload) => {
                     if (firebaseLinked) {
                       await createDebtInFirestore(payload, effectiveUid, effectiveName, profile.branch);
@@ -1449,6 +1592,7 @@ function WorkspaceShell() {
                   canAccessKhusus={canAccessRoute('khusus')}
                   isManager={isDirektur || isAdmin}
                   currentUserId={effectiveUid}
+                  focusTarget={utangFocus}
                   onAddDebtPayment={async (debtId, payload) => {
                     if (firebaseLinked) {
                       const target = debts.find((d) => d.id === debtId);

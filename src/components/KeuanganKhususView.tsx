@@ -17,6 +17,7 @@ import {
   HandCoins,
 } from 'lucide-react';
 import { KpiCard } from './KpiCard';
+import { ManageCategoriesModal } from './ManageCategoriesModal';
 import { UserAvatarChip } from './UserAvatarChip';
 import { MarqueeText } from './MarqueeText';
 import {
@@ -27,6 +28,7 @@ import {
   MONTHLY_DIRECTOR_PREFIX,
   getDebtRemainingAmount,
   isDebtBorrowTransaction,
+  isDebtCategoryName,
   isDebtTransaction,
   isMonthlyDirectorTransaction,
   type DebtRecord,
@@ -55,9 +57,10 @@ interface KeuanganKhususViewProps {
   transactions: FinancialTransaction[];
   customCategories?: string[];
   onAddCustomCategory?: (name: string) => Promise<void>;
+  onDeleteCustomCategory?: (name: string) => Promise<void>;
   debts?: DebtRecord[];
   onCreateDebt?: (payload: CreateDebtPayload) => Promise<void>;
-  onOpenUtang?: () => void;
+  onOpenUtang?: (focus?: { scope?: 'daily' | 'khusus'; debtId?: string }) => void;
   canManage: boolean;
   defaultBranch: string;
   onCreateRow: (payload: TransactionInputPayload, customId: string) => Promise<void>;
@@ -67,6 +70,7 @@ interface KeuanganKhususViewProps {
 
 const PAYMENT_OPTIONS: PaymentMethod[] = ['Transfer Bank', 'Tunai / Kas', 'QRIS'];
 const CUSTOM_CAT_SENTINEL = '__NEW_CATEGORY__';
+const MANAGE_CAT_SENTINEL = '__MANAGE_CATEGORIES__';
 
 function parseDigits(raw: string): number {
   const cleaned = raw.replace(/[^\d]/g, '');
@@ -97,6 +101,7 @@ export function KeuanganKhususView({
   transactions,
   customCategories = [],
   onAddCustomCategory,
+  onDeleteCustomCategory,
   debts = [],
   onCreateDebt,
   onOpenUtang,
@@ -112,6 +117,7 @@ export function KeuanganKhususView({
   const [savedKey, setSavedKey] = useState<string | null>(null);
   const [rowError, setRowError] = useState<string | null>(null);
   const [exportingJpg, setExportingJpg] = useState(false);
+  const [showManageCats, setShowManageCats] = useState(false);
 
   // Pinjam Uang / Utang Khusus quick form state
   const [debtFormOpen, setDebtFormOpen] = useState(false);
@@ -175,7 +181,7 @@ export function KeuanganKhususView({
     const list: string[] = [];
     const pushUnique = (raw: string) => {
       const trimmed = raw.trim();
-      if (!trimmed || trimmed.toLowerCase() === 'lain-lain') return;
+      if (!trimmed || trimmed.toLowerCase() === 'lain-lain' || isDebtCategoryName(trimmed)) return;
       const key = trimmed.toLowerCase();
       if (seen.has(key)) return;
       seen.add(key);
@@ -187,10 +193,24 @@ export function KeuanganKhususView({
     return list;
   }, [customCategories, allKhususTxs]);
 
+  const categoryUsageCounts = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const tx of allKhususTxs) {
+      const k = (tx.category || '').trim().toLowerCase();
+      if (!k) continue;
+      map.set(k, (map.get(k) || 0) + 1);
+    }
+    return map;
+  }, [allKhususTxs]);
+
   const handleConfirmCustomCategory = async (targetTx?: FinancialTransaction) => {
     const cleaned = customCatDraft.trim().slice(0, 80);
     if (cleaned.length < 2) {
       setRowError('Nama kategori baru minimal 2 karakter.');
+      return;
+    }
+    if (isDebtCategoryName(cleaned)) {
+      setRowError('Kategori Pinjaman / Utang dan Pembayaran Utang hanya dikelola dari menu Utang.');
       return;
     }
     const existing = categoryOptions.find((c) => c.toLowerCase() === cleaned.toLowerCase());
@@ -780,7 +800,7 @@ export function KeuanganKhususView({
           tone={unpaidKhususDebt.total > 0 ? 'rose' : 'slate'}
           label="Saldo Utang Khusus"
           value={formatRupiah(unpaidKhususDebt.total)}
-          onClick={() => onOpenUtang?.()}
+          onClick={() => onOpenUtang?.({ scope: 'khusus' })}
           sub={
             unpaidKhususDebt.count > 0
               ? `${unpaidKhususDebt.count} belum lunas${
@@ -1029,6 +1049,8 @@ export function KeuanganKhususView({
                               setAddingCatFor(tx.id);
                               setCustomCatDraft('');
                               setRowError(null);
+                            } else if (e.target.value === MANAGE_CAT_SENTINEL) {
+                              setShowManageCats(true);
                             } else {
                               void handleSaveRow(tx, { category: e.target.value });
                             }
@@ -1041,6 +1063,9 @@ export function KeuanganKhususView({
                             </option>
                           ))}
                           <option value={CUSTOM_CAT_SENTINEL}>+ Tambah Kategori Baru...</option>
+                          {onDeleteCustomCategory && customCategories.length > 0 && (
+                            <option value={MANAGE_CAT_SENTINEL}>Hapus Kategori Tambahan...</option>
+                          )}
                         </select>
                       )}
                     </td>
@@ -1131,7 +1156,15 @@ export function KeuanganKhususView({
                       {isDebtTransaction(tx) ? (
                         <button
                           type="button"
-                          onClick={() => onOpenUtang?.()}
+                          onClick={() => {
+                            const ref = (tx.referenceNo || '').trim();
+                            const derivedDebtId = ref.startsWith('debt_')
+                              ? ref
+                              : tx.id.startsWith('khusus_debt_') && !tx.id.includes('_pay_')
+                                ? `debt_${tx.id}`
+                                : undefined;
+                            onOpenUtang?.({ scope: 'khusus', debtId: derivedDebtId });
+                          }}
                           className="px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 text-[10px] font-bold hover:bg-indigo-100 cursor-pointer whitespace-nowrap"
                           title="Kelola di menu Utang"
                         >
@@ -1230,6 +1263,8 @@ export function KeuanganKhususView({
                             setAddingCatFor('new');
                             setCustomCatDraft('');
                             setRowError(null);
+                          } else if (e.target.value === MANAGE_CAT_SENTINEL) {
+                            setShowManageCats(true);
                           } else {
                             setNewCategory(e.target.value);
                           }
@@ -1242,6 +1277,9 @@ export function KeuanganKhususView({
                           </option>
                         ))}
                         <option value={CUSTOM_CAT_SENTINEL}>+ Tambah Kategori Baru...</option>
+                        {onDeleteCustomCategory && customCategories.length > 0 && (
+                          <option value={MANAGE_CAT_SENTINEL}>Hapus Kategori Tambahan...</option>
+                        )}
                       </select>
                     )}
                   </td>
@@ -1487,6 +1525,20 @@ export function KeuanganKhususView({
         </div>
       </div>
 
+      {showManageCats && onDeleteCustomCategory && (
+        <ManageCategoriesModal
+          title="Kelola Kategori Keuangan Khusus"
+          customCategories={customCategories}
+          usageCounts={categoryUsageCounts}
+          onDeleteCategory={async (name) => {
+            await onDeleteCustomCategory(name);
+            if (newCategory.trim().toLowerCase() === name.trim().toLowerCase()) {
+              setNewCategory(MONTHLY_DIRECTOR_CATEGORIES[0]);
+            }
+          }}
+          onClose={() => setShowManageCats(false)}
+        />
+      )}
     </div>
   );
 }
