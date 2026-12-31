@@ -183,3 +183,54 @@ export function KpiCard({
 
   return <div className={`${baseClass} ${className}`}>{inner}</div>;
 }
+
+export interface PiutangKpiCardProps {
+  corporateUnpaid: number;
+  codUnpaid: number;
+  corporatePaid?: number;
+  codPaid?: number;
+  label?: string;
+  onClick?: () => void;
+  className?: string;
+}
+
+/**
+ * Unified "Piutang" card showing both Piutang Corporate and Piutang COD
+ * (strictly separated from operational saldo until marked Lunas).
+ */
+export function PiutangKpiCard({
+  corporateUnpaid,
+  codUnpaid,
+  label = 'Piutang',
+  onClick,
+  className = '',
+}: PiutangKpiCardProps) {
+  const safeCorp = Math.max(0, Math.round(corporateUnpaid || 0));
+  const safeCod = Math.max(0, Math.round(codUnpaid || 0));
+  const totalPiutang = safeCorp + safeCod;
+  const fmt = (n: number) => `Rp ${Math.max(0, Math.round(n)).toLocaleString('id-ID')}`;
+
+  return (
+    <KpiCard
+      tone="amber"
+      label={label}
+      value={fmt(totalPiutang)}
+      onClick={onClick}
+      className={className}
+      sub={
+        <span className="flex flex-col gap-0.5 pt-0.5 leading-tight">
+          <span className="flex items-center justify-between gap-2 text-[10px]">
+            <span className="text-amber-800/90 font-medium">Corporate</span>
+            <span className="font-mono font-semibold text-amber-800 tabular-nums">{fmt(safeCorp)}</span>
+          </span>
+          <span className="flex items-center justify-between gap-2 text-[10px]">
+            <span className="text-teal-800 font-medium">COD</span>
+            <span className="font-mono font-semibold text-teal-700 tabular-nums">{fmt(safeCod)}</span>
+          </span>
+        </span>
+      }
+      subClassName="text-amber-800/80"
+    />
+  );
+}
+

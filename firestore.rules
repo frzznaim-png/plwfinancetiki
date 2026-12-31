@@ -28,7 +28,7 @@ service cloud.firestore {
     }
 
     function isBootstrapAdmin() {
-      return isVerified() && request.auth.token.email == 'frzznaim@gmail.com';
+      return isVerified() && request.auth.token.email in ['frzznaim@gmail.com', 'frzzberkas@gmail.com'];
     }
 
     function isAdmin() {
@@ -104,7 +104,7 @@ service cloud.firestore {
         && data.description is string && data.description.size() >= 2 && data.description.size() <= 240
         && data.amount is number && data.amount > 0 && data.amount <= 999999999999
         && data.branch is string && data.branch.size() >= 1 && data.branch.size() <= 80
-        && data.paymentMethod in ['Transfer Bank', 'Tunai / Kas', 'QRIS', 'Giro / Cek', 'Tempo Korporat']
+        && data.paymentMethod in ['Transfer Bank', 'Tunai / Kas', 'QRIS', 'Giro / Cek', 'Tempo Korporat', 'COD (Bayar di Tujuan)']
         && data.status in ['tercatat', 'terverifikasi', 'pending']
         && data.notes is string && data.notes.size() <= 400
         && (!('companyId' in data) || (data.companyId is string && data.companyId.size() <= 128 && (data.companyId.size() == 0 || data.companyId.matches('^[a-zA-Z0-9_\\-]+$'))))
@@ -117,10 +117,22 @@ service cloud.firestore {
         && (!('grossCost' in data) || (data.grossCost is number && data.grossCost >= 0 && data.grossCost <= 999999999999))
         && (!('disc5' in data) || (data.disc5 is number && data.disc5 >= 0 && data.disc5 <= 999999999999))
         && (!('disc10' in data) || (data.disc10 is number && data.disc10 >= 0 && data.disc10 <= 999999999999))
+        && (!('refNo' in data) || (data.refNo is string && data.refNo.size() <= 60))
+        && (!('puNo' in data) || (data.puNo is string && data.puNo.size() <= 60))
+        && (!('surcharge' in data) || (data.surcharge is number && data.surcharge >= 0 && data.surcharge <= 999999999999))
+        && (!('packing' in data) || (data.packing is number && data.packing >= 0 && data.packing <= 999999999999))
+        && (!('insurance' in data) || (data.insurance is number && data.insurance >= 0 && data.insurance <= 999999999999))
         && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 && data.createdBy.matches('^[a-zA-Z0-9_\\-]+$')
         && data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 100
         && (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 && data.updatedBy.matches('^[a-zA-Z0-9_\\-]+$')))
         && (!('updatedByName' in data) || (data.updatedByName is string && data.updatedByName.size() >= 1 && data.updatedByName.size() <= 100))
+        && (!('updatedTz' in data) || (data.updatedTz is string && data.updatedTz.size() <= 20))
+        && (!('updatedTzId' in data) || (data.updatedTzId is string && data.updatedTzId.size() <= 64))
+        && (!('restoredBy' in data) || (data.restoredBy is string && data.restoredBy.size() <= 128))
+        && (!('restoredByName' in data) || (data.restoredByName is string && data.restoredByName.size() <= 100))
+        && (!('restoredAtMs' in data) || data.restoredAtMs is number)
+        && (!('restoredTz' in data) || (data.restoredTz is string && data.restoredTz.size() <= 20))
+        && (!('restoredTzId' in data) || (data.restoredTzId is string && data.restoredTzId.size() <= 64))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -137,6 +149,42 @@ service cloud.firestore {
         && data.content is string && data.content.size() <= 5000
         && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 && data.updatedBy.matches('^[a-zA-Z0-9_\\-]+$')
         && data.updatedByName is string && data.updatedByName.size() >= 1 && data.updatedByName.size() <= 100
+        && (!('updatedTz' in data) || (data.updatedTz is string && data.updatedTz.size() <= 20))
+        && (!('updatedTzId' in data) || (data.updatedTzId is string && data.updatedTzId.size() <= 64))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDebtRecord(data) {
+      return data.id is string && data.id.size() >= 1 && data.id.size() <= 128 && data.id.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.scope in ['daily', 'khusus']
+        && data.lenderName is string && data.lenderName.size() >= 2 && data.lenderName.size() <= 120
+        && data.amount is number && data.amount > 0 && data.amount <= 999999999999
+        && data.borrowDate is string && data.borrowDate.size() == 10 && data.borrowDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.paymentMethod in ['Transfer Bank', 'Tunai / Kas', 'QRIS', 'Giro / Cek', 'Tempo Korporat', 'COD (Bayar di Tujuan)']
+        && data.status in ['belum_terbayar', 'sebagian', 'sudah_terbayar']
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 300))
+        && data.borrowTxId is string && data.borrowTxId.size() >= 1 && data.borrowTxId.size() <= 128 && data.borrowTxId.matches('^[a-zA-Z0-9_\\-]+$')
+        && (!('repayTxId' in data) || (data.repayTxId is string && data.repayTxId.size() <= 128 && (data.repayTxId.size() == 0 || data.repayTxId.matches('^[a-zA-Z0-9_\\-]+$'))))
+        && (!('paidDate' in data) || (data.paidDate is string && (data.paidDate.size() == 0 || data.paidDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))))
+        && (!('payments' in data) || (data.payments is list && data.payments.size() <= 100))
+        && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 && data.createdBy.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 100
+        && (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 && data.updatedBy.matches('^[a-zA-Z0-9_\\-]+$')))
+        && (!('updatedByName' in data) || (data.updatedByName is string && data.updatedByName.size() >= 1 && data.updatedByName.size() <= 100))
+        && (!('updatedTz' in data) || (data.updatedTz is string && data.updatedTz.size() <= 20))
+        && (!('updatedTzId' in data) || (data.updatedTzId is string && data.updatedTzId.size() <= 64))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSharedLists(data) {
+      return data.customDailyCategories is list && data.customDailyCategories.size() <= 50
+        && (data.customDailyCategories.size() == 0 || (data.customDailyCategories[0] is string && data.customDailyCategories[0].size() >= 1 && data.customDailyCategories[0].size() <= 60))
+        && data.customKhususCategories is list && data.customKhususCategories.size() <= 50
+        && (data.customKhususCategories.size() == 0 || (data.customKhususCategories[0] is string && data.customKhususCategories[0].size() >= 1 && data.customKhususCategories[0].size() <= 60))
+        && data.customSubAgens is list && data.customSubAgens.size() <= 50
+        && (data.customSubAgens.size() == 0 || (data.customSubAgens[0] is string && data.customSubAgens[0].size() >= 1 && data.customSubAgens[0].size() <= 60))
+        && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 && data.updatedBy.matches('^[a-zA-Z0-9_\\-]+$')
         && data.updatedAt is timestamp;
     }
 
@@ -150,6 +198,81 @@ service cloud.firestore {
         && data.contractNo is string && data.contractNo.size() <= 80
         && data.defaultDiscRate in ['none', '5', '10']
         && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 && data.createdBy.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCloudAccount(data) {
+      return data.id is string && data.id.size() >= 1 && data.id.size() <= 128 && data.id.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.username is string && data.username.size() >= 3 && data.username.size() <= 32 && data.username.matches('^[a-z0-9._\\-]+$')
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
+        && data.role in ['direktur', 'admin', 'karyawan']
+        && data.status in ['pending', 'approved', 'rejected', 'revoked']
+        && (!('googleUid' in data) || (data.googleUid is string && data.googleUid.size() <= 128))
+        && (!('googleEmail' in data) || (data.googleEmail is string && data.googleEmail.size() <= 160))
+        && (!('googleAvatarUrl' in data) || (data.googleAvatarUrl is string && data.googleAvatarUrl.size() <= 500))
+        && (!('hasCustomAvatar' in data) || data.hasCustomAvatar is bool)
+        && data.branch is string && data.branch.size() >= 1 && data.branch.size() <= 80
+        && data.department is string && data.department.size() >= 1 && data.department.size() <= 80
+        && data.createdAt is string && data.createdAt.size() <= 64
+        && data.updatedAt is string && data.updatedAt.size() <= 64
+        && (!('approvedAt' in data) || (data.approvedAt is string && data.approvedAt.size() <= 64))
+        && (!('approvedBy' in data) || (data.approvedBy is string && data.approvedBy.size() <= 100))
+        && (!('rejectedReason' in data) || (data.rejectedReason is string && data.rejectedReason.size() <= 240))
+        && (!('isBuiltIn' in data) || data.isBuiltIn is bool)
+        && (!('allowedMenus' in data) || (data.allowedMenus is list && data.allowedMenus.size() <= 10 && data.allowedMenus.hasOnly(['dashboard', 'sub_agen', 'khusus', 'monthly', 'annual'])))
+        && (!('menuRequests' in data) || (data.menuRequests is list && data.menuRequests.size() <= 20))
+        && (!('fullAccessRequest' in data) || data.fullAccessRequest is map)
+        && (!('preferences' in data) || data.preferences is map)
+        && data.syncedAt is timestamp;
+    }
+
+    function isValidCloudAccountAvatar(data) {
+      return data.id is string && data.id.size() >= 1 && data.id.size() <= 128 && data.id.matches('^[a-zA-Z0-9_\\-]+$')
+        && (!('googleUid' in data) || (data.googleUid is string && data.googleUid.size() <= 128))
+        && data.avatarUrl is string && data.avatarUrl.size() >= 24 && data.avatarUrl.size() <= 400000
+        && (
+          data.avatarUrl[0:23] == 'data:image/jpeg;base64,' ||
+          data.avatarUrl[0:22] == 'data:image/jpg;base64,' ||
+          data.avatarUrl[0:22] == 'data:image/png;base64,' ||
+          data.avatarUrl[0:23] == 'data:image/webp;base64,'
+        )
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAccountCredential(data) {
+      return data.id is string && data.id.size() >= 1 && data.id.size() <= 128 && data.id.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.googleUid is string && data.googleUid.size() >= 1 && data.googleUid.size() <= 128
+        && data.passwordHash is string && data.passwordHash.size() == 161 && data.passwordHash.matches('^[0-9a-f]{32}:[0-9a-f]{128}$')
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTrashItem(data) {
+      return data.id is string && data.id.size() >= 1 && data.id.size() <= 128 && data.id.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.entityType in ['transaction', 'debt']
+        && data.sourceMenu in ['daily', 'corporate', 'cod', 'khusus', 'utang']
+        && data.sourceLabel is string && data.sourceLabel.size() >= 1 && data.sourceLabel.size() <= 80
+        && data.entityId is string && data.entityId.size() >= 1 && data.entityId.size() <= 128
+        && data.dateISO is string && data.dateISO.size() <= 10
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 240
+        && (!('category' in data) || (data.category is string && data.category.size() <= 80))
+        && data.amount is number && data.amount >= 0 && data.amount <= 999999999999
+        && data.txType in ['pemasukan', 'pengeluaran']
+        && (!('paymentMethod' in data) || (data.paymentMethod is string && data.paymentMethod.size() <= 60))
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 500))
+        && (!('resi' in data) || (data.resi is string && data.resi.size() <= 60))
+        && data.snapshot is map
+        && (!('relatedSnapshots' in data) || (data.relatedSnapshots is list && data.relatedSnapshots.size() <= 100))
+        && data.deletedBy is string && data.deletedBy.size() >= 1 && data.deletedBy.size() <= 128
+        && data.deletedByName is string && data.deletedByName.size() >= 1 && data.deletedByName.size() <= 100
+        && data.deletedAtMs is number
+        && (!('deletedTz' in data) || (data.deletedTz is string && data.deletedTz.size() <= 20))
+        && (!('deletedTzId' in data) || (data.deletedTzId is string && data.deletedTzId.size() <= 64))
+        && (!('restoredBy' in data) || (data.restoredBy is string && data.restoredBy.size() <= 128))
+        && (!('restoredByName' in data) || (data.restoredByName is string && data.restoredByName.size() <= 100))
+        && (!('restoredAtMs' in data) || data.restoredAtMs is number)
+        && (!('restoredTz' in data) || (data.restoredTz is string && data.restoredTz.size() <= 20))
+        && (!('restoredTzId' in data) || (data.restoredTzId is string && data.restoredTzId.size() <= 64))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -281,13 +404,13 @@ service cloud.firestore {
         && isValidId(transactionId)
         && isValidFinancialTransaction(incoming())
         && incoming().keys().hasAll(['id', 'menuId', 'type', 'date', 'year', 'month', 'referenceNo', 'category', 'description', 'amount', 'branch', 'paymentMethod', 'status', 'notes', 'createdBy', 'createdByName', 'createdAt', 'updatedAt'])
-        && incoming().keys().hasOnly(['id', 'menuId', 'type', 'date', 'year', 'month', 'referenceNo', 'category', 'description', 'amount', 'branch', 'paymentMethod', 'status', 'notes', 'companyId', 'resi', 'recipient', 'destination', 'serviceType', 'weightKg', 'pcs', 'grossCost', 'disc5', 'disc10', 'createdBy', 'createdByName', 'updatedBy', 'updatedByName', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['id', 'menuId', 'type', 'date', 'year', 'month', 'referenceNo', 'category', 'description', 'amount', 'branch', 'paymentMethod', 'status', 'notes', 'companyId', 'resi', 'refNo', 'puNo', 'recipient', 'destination', 'serviceType', 'weightKg', 'pcs', 'grossCost', 'surcharge', 'packing', 'insurance', 'disc5', 'disc10', 'createdBy', 'createdByName', 'updatedBy', 'updatedByName', 'updatedTz', 'updatedTzId', 'restoredBy', 'restoredByName', 'restoredAtMs', 'restoredTz', 'restoredTzId', 'createdAt', 'updatedAt'])
         && incoming().id == transactionId
-        && incoming().createdBy == request.auth.uid
-        && (!('updatedBy' in incoming()) || incoming().updatedBy == request.auth.uid)
+        && (incoming().createdBy == request.auth.uid || ('restoredBy' in incoming() && incoming().restoredBy == request.auth.uid))
+        && (!('updatedBy' in incoming()) || incoming().updatedBy == request.auth.uid || ('restoredBy' in incoming() && incoming().restoredBy == request.auth.uid))
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
-        && exists(/databases/$(database)/documents/menus/$(incoming().menuId))
+        && (incoming().menuId in ['laporan-harian', 'keuangan-khusus', 'corporate'] || exists(/databases/$(database)/documents/menus/$(incoming().menuId)))
         && (isAdmin() || incoming().status in ['tercatat', 'pending']);
 
       allow update: if isActiveStaff()
@@ -298,14 +421,14 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (!('updatedBy' in incoming()) || incoming().updatedBy == request.auth.uid)
-        && (incoming().menuId == existing().menuId || exists(/databases/$(database)/documents/menus/$(incoming().menuId)))
+        && (incoming().menuId == existing().menuId || incoming().menuId in ['laporan-harian', 'keuangan-khusus', 'corporate'] || exists(/databases/$(database)/documents/menus/$(incoming().menuId)))
         && (
-          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['menuId', 'type', 'date', 'year', 'month', 'referenceNo', 'category', 'description', 'amount', 'branch', 'paymentMethod', 'status', 'notes', 'companyId', 'resi', 'recipient', 'destination', 'serviceType', 'weightKg', 'pcs', 'grossCost', 'disc5', 'disc10', 'updatedBy', 'updatedByName', 'updatedAt'])) ||
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['menuId', 'type', 'date', 'year', 'month', 'referenceNo', 'category', 'description', 'amount', 'branch', 'paymentMethod', 'status', 'notes', 'companyId', 'resi', 'refNo', 'puNo', 'recipient', 'destination', 'serviceType', 'weightKg', 'pcs', 'grossCost', 'surcharge', 'packing', 'insurance', 'disc5', 'disc10', 'updatedBy', 'updatedByName', 'updatedTz', 'updatedTzId', 'updatedAt'])) ||
           (
             (existing().createdBy == request.auth.uid || existing().menuId == 'laporan-harian')
             && existing().status != 'terverifikasi'
             && incoming().status in ['tercatat', 'pending']
-            && incoming().diff(existing()).affectedKeys().hasOnly(['type', 'date', 'year', 'month', 'referenceNo', 'category', 'description', 'amount', 'branch', 'paymentMethod', 'status', 'notes', 'companyId', 'resi', 'recipient', 'destination', 'serviceType', 'weightKg', 'pcs', 'grossCost', 'disc5', 'disc10', 'updatedBy', 'updatedByName', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['type', 'date', 'year', 'month', 'referenceNo', 'category', 'description', 'amount', 'branch', 'paymentMethod', 'status', 'notes', 'companyId', 'resi', 'refNo', 'puNo', 'recipient', 'destination', 'serviceType', 'weightKg', 'pcs', 'grossCost', 'surcharge', 'packing', 'insurance', 'disc5', 'disc10', 'updatedBy', 'updatedByName', 'updatedTz', 'updatedTzId', 'updatedAt'])
           )
         );
 
@@ -347,7 +470,7 @@ service cloud.firestore {
         && dateId.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
         && isValidDailyNote(incoming())
         && incoming().keys().hasAll(['date', 'content', 'updatedBy', 'updatedByName', 'updatedAt'])
-        && incoming().keys().hasOnly(['date', 'content', 'updatedBy', 'updatedByName', 'updatedAt'])
+        && incoming().keys().hasOnly(['date', 'content', 'updatedBy', 'updatedByName', 'updatedTz', 'updatedTzId', 'updatedAt'])
         && incoming().date == dateId
         && incoming().updatedBy == request.auth.uid
         && incoming().updatedAt == request.time;
@@ -359,7 +482,7 @@ service cloud.firestore {
         && incoming().date == existing().date
         && incoming().updatedBy == request.auth.uid
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['content', 'updatedBy', 'updatedByName', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['content', 'updatedBy', 'updatedByName', 'updatedTz', 'updatedTzId', 'updatedAt']);
 
       allow delete: if isAdmin() && isValidId(dateId);
     }
@@ -389,6 +512,212 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'customerId', 'address', 'province', 'phone', 'contractNo', 'defaultDiscRate', 'updatedAt']);
 
       allow delete: if isAdmin() && isValidId(companyId);
+    }
+
+    // ---------- /debts/{debtId} ----------
+    match /debts/{debtId} {
+      allow get: if isActiveStaff() && isValidId(debtId);
+      allow list: if isAdmin() || (isActiveStaff() && existing().scope in ['daily', 'khusus']);
+
+      allow create: if isActiveStaff()
+        && isValidId(debtId)
+        && isValidDebtRecord(incoming())
+        && incoming().keys().hasAll(['id', 'scope', 'lenderName', 'amount', 'borrowDate', 'paymentMethod', 'status', 'borrowTxId', 'createdBy', 'createdByName', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['id', 'scope', 'lenderName', 'amount', 'borrowDate', 'paymentMethod', 'status', 'notes', 'borrowTxId', 'repayTxId', 'paidDate', 'payments', 'createdBy', 'createdByName', 'updatedBy', 'updatedByName', 'updatedTz', 'updatedTzId', 'restoredBy', 'restoredByName', 'restoredAtMs', 'restoredTz', 'restoredTzId', 'createdAt', 'updatedAt'])
+        && incoming().id == debtId
+        && (incoming().createdBy == request.auth.uid || ('restoredBy' in incoming() && incoming().restoredBy == request.auth.uid))
+        && (!('updatedBy' in incoming()) || incoming().updatedBy == request.auth.uid || ('restoredBy' in incoming() && incoming().restoredBy == request.auth.uid))
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (isAdmin() || incoming().scope == 'daily');
+
+      allow update: if isActiveStaff()
+        && isValidId(debtId)
+        && isValidDebtRecord(incoming())
+        && incoming().id == existing().id
+        && incoming().scope == existing().scope
+        && incoming().borrowTxId == existing().borrowTxId
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && (!('updatedBy' in incoming()) || incoming().updatedBy == request.auth.uid)
+        && incoming().updatedAt == request.time
+        && (isAdmin() || existing().scope == 'daily')
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'repayTxId', 'paidDate', 'payments', 'notes', 'updatedBy', 'updatedByName', 'updatedTz', 'updatedTzId', 'updatedAt']);
+
+      allow delete: if isActiveStaff()
+        && isValidId(debtId)
+        && (isAdmin() || existing().createdBy == request.auth.uid);
+    }
+
+    // ---------- /sharedMeta/{docId} ----------
+    match /sharedMeta/{docId} {
+      allow get: if isActiveStaff() && isValidId(docId) && docId == 'lists';
+      allow list: if false;
+
+      allow create: if isActiveStaff()
+        && isValidId(docId)
+        && docId == 'lists'
+        && isValidSharedLists(incoming())
+        && incoming().keys().hasAll(['customDailyCategories', 'customKhususCategories', 'customSubAgens', 'updatedBy', 'updatedAt'])
+        && incoming().keys().hasOnly(['customDailyCategories', 'customKhususCategories', 'customSubAgens', 'updatedBy', 'updatedAt'])
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+
+      allow update: if isActiveStaff()
+        && isValidId(docId)
+        && docId == 'lists'
+        && isValidSharedLists(incoming())
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['customDailyCategories', 'customKhususCategories', 'customSubAgens', 'updatedBy', 'updatedAt']);
+
+      allow delete: if false;
+    }
+
+    // ---------- /appAccounts/{accountId} ----------
+    match /appAccounts/{accountId} {
+      allow get: if isVerified() && isValidId(accountId) && (isAdmin() || existing().googleUid == request.auth.uid);
+      allow list: if isAdmin() || (isVerified() && existing().googleUid == request.auth.uid);
+
+      allow create: if isVerified()
+        && isValidId(accountId)
+        && isValidCloudAccount(incoming())
+        && incoming().keys().hasAll(['id', 'username', 'displayName', 'role', 'status', 'branch', 'department', 'createdAt', 'updatedAt', 'syncedAt'])
+        && incoming().keys().hasOnly(['id', 'username', 'displayName', 'role', 'status', 'googleUid', 'googleEmail', 'googleAvatarUrl', 'hasCustomAvatar', 'branch', 'department', 'createdAt', 'updatedAt', 'approvedAt', 'approvedBy', 'rejectedReason', 'isBuiltIn', 'allowedMenus', 'menuRequests', 'fullAccessRequest', 'preferences', 'syncedAt'])
+        && incoming().id == accountId
+        && incoming().syncedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            incoming().googleUid == request.auth.uid
+            && incoming().role == 'karyawan'
+            && incoming().status == 'pending'
+            && (!('isBuiltIn' in incoming()) || incoming().isBuiltIn == false)
+            && (!('allowedMenus' in incoming()) || incoming().allowedMenus.size() == 0)
+          )
+        );
+
+      allow update: if isVerified()
+        && isValidId(accountId)
+        && isValidCloudAccount(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().syncedAt == request.time
+        && (
+          (
+            isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['username', 'displayName', 'role', 'status', 'googleUid', 'googleEmail', 'googleAvatarUrl', 'hasCustomAvatar', 'branch', 'department', 'updatedAt', 'approvedAt', 'approvedBy', 'rejectedReason', 'isBuiltIn', 'allowedMenus', 'menuRequests', 'fullAccessRequest', 'preferences', 'syncedAt'])
+          ) ||
+          (
+            existing().googleUid == request.auth.uid
+            && incoming().role == existing().role
+            && incoming().status == existing().status
+            && (!('isBuiltIn' in existing()) || incoming().isBuiltIn == existing().isBuiltIn)
+            && incoming().googleUid == existing().googleUid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['username', 'displayName', 'googleEmail', 'googleAvatarUrl', 'hasCustomAvatar', 'branch', 'department', 'updatedAt', 'menuRequests', 'fullAccessRequest', 'preferences', 'syncedAt'])
+          )
+        );
+
+      allow delete: if isVerified()
+        && isValidId(accountId)
+        && (isAdmin() || existing().googleUid == request.auth.uid)
+        && (!('isBuiltIn' in existing()) || existing().isBuiltIn == false);
+    }
+
+    // ---------- /accountAvatars/{accountId} ----------
+    match /accountAvatars/{accountId} {
+      allow get: if isActiveStaff() && isValidId(accountId);
+      // Size and data-URL format are enforced on create/update; list must stay statically satisfiable by limit(200)
+      allow list: if isActiveStaff();
+
+      allow create: if isVerified()
+        && isValidId(accountId)
+        && isValidCloudAccountAvatar(incoming())
+        && incoming().keys().hasAll(['id', 'avatarUrl', 'updatedAt'])
+        && incoming().keys().hasOnly(['id', 'googleUid', 'avatarUrl', 'updatedAt'])
+        && incoming().id == accountId
+        && incoming().updatedAt == request.time
+        && (isAdmin() || ('googleUid' in incoming() && incoming().googleUid == request.auth.uid));
+
+      allow update: if isVerified()
+        && isValidId(accountId)
+        && isValidCloudAccountAvatar(incoming())
+        && incoming().id == existing().id
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['googleUid', 'avatarUrl', 'updatedAt'])
+        && (isAdmin() || (existing().googleUid == request.auth.uid && incoming().googleUid == request.auth.uid));
+
+      allow delete: if isVerified()
+        && isValidId(accountId)
+        && (isAdmin() || existing().googleUid == request.auth.uid);
+    }
+
+    // ---------- /accountCredentials/{accountId} ----------
+    match /accountCredentials/{accountId} {
+      // Strictly owner-only: only the verified Google account owner may read or modify their own scrypt hash
+      allow get: if isVerified() && isValidId(accountId) && existing().googleUid == request.auth.uid;
+      allow list: if false;
+
+      allow create: if isVerified()
+        && isValidId(accountId)
+        && !(accountId in ['builtin_direktur', 'builtin_naim'])
+        && isValidAccountCredential(incoming())
+        && incoming().keys().hasAll(['id', 'googleUid', 'passwordHash', 'updatedAt'])
+        && incoming().keys().hasOnly(['id', 'googleUid', 'passwordHash', 'updatedAt'])
+        && incoming().id == accountId
+        && incoming().googleUid == request.auth.uid
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/appAccounts/$(accountId))
+        && get(/databases/$(database)/documents/appAccounts/$(accountId)).data.googleUid == request.auth.uid;
+
+      allow update: if isVerified()
+        && isValidId(accountId)
+        && !(accountId in ['builtin_direktur', 'builtin_naim'])
+        && isValidAccountCredential(incoming())
+        && incoming().id == existing().id
+        && incoming().googleUid == existing().googleUid
+        && existing().googleUid == request.auth.uid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['passwordHash', 'updatedAt']);
+
+      allow delete: if isVerified()
+        && isValidId(accountId)
+        && (isAdmin() || existing().googleUid == request.auth.uid)
+        && !(accountId in ['builtin_direktur', 'builtin_naim']);
+    }
+
+    // ---------- /trashItems/{trashId} ----------
+    match /trashItems/{trashId} {
+      allow get: if isActiveStaff() && isValidId(trashId) && (isAdmin() || existing().sourceMenu != 'khusus');
+      allow list: if isAdmin() || (isActiveStaff() && existing().sourceMenu in ['daily', 'corporate', 'cod', 'utang']);
+
+      allow create: if isActiveStaff()
+        && isValidId(trashId)
+        && isValidTrashItem(incoming())
+        && incoming().keys().hasAll(['id', 'entityType', 'sourceMenu', 'sourceLabel', 'entityId', 'dateISO', 'title', 'amount', 'txType', 'snapshot', 'deletedBy', 'deletedByName', 'deletedAtMs', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['id', 'entityType', 'sourceMenu', 'sourceLabel', 'entityId', 'dateISO', 'title', 'category', 'amount', 'txType', 'paymentMethod', 'notes', 'resi', 'snapshot', 'relatedSnapshots', 'deletedBy', 'deletedByName', 'deletedAtMs', 'deletedTz', 'deletedTzId', 'restoredBy', 'restoredByName', 'restoredAtMs', 'restoredTz', 'restoredTzId', 'createdAt', 'updatedAt'])
+        && incoming().id == trashId
+        && incoming().deletedBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (isAdmin() || incoming().sourceMenu != 'khusus');
+
+      allow update: if isActiveStaff()
+        && isValidId(trashId)
+        && isValidTrashItem(incoming())
+        && incoming().id == existing().id
+        && incoming().entityType == existing().entityType
+        && incoming().sourceMenu == existing().sourceMenu
+        && incoming().entityId == existing().entityId
+        && incoming().deletedBy == existing().deletedBy
+        && incoming().deletedAtMs == existing().deletedAtMs
+        && incoming().createdAt == existing().createdAt
+        && (!('restoredBy' in incoming()) || incoming().restoredBy == request.auth.uid)
+        && incoming().updatedAt == request.time
+        && (isAdmin() || existing().sourceMenu != 'khusus')
+        && incoming().diff(existing()).affectedKeys().hasOnly(['restoredBy', 'restoredByName', 'restoredAtMs', 'restoredTz', 'restoredTzId', 'updatedAt']);
+
+      allow delete: if isAdmin() && isValidId(trashId);
     }
   }
 }

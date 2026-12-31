@@ -10,8 +10,9 @@ import {
   Legend,
 } from 'recharts';
 import { Download, Printer, Clock, Loader2 } from 'lucide-react';
-import { KpiCard } from './KpiCard';
+import { KpiCard, PiutangKpiCard } from './KpiCard';
 import { UserAvatarChip } from './UserAvatarChip';
+import { MarqueeText } from './MarqueeText';
 import type { DebtRecord, FinancialTransaction } from '../types/finance';
 import {
   DEFAULT_BRANCH,
@@ -85,6 +86,12 @@ export function MonthlyReportView({
       pengeluaranOperasional: fin.pengeluaranOperasional,
       pinjamanMasuk: fin.pinjamanMasuk,
       pembayaranUtang: fin.pembayaranUtang,
+      totalKasMasuk: fin.totalKasMasuk,
+      tunaiIn: fin.tunaiIn,
+      tunaiOut: fin.tunaiOut,
+      nonTunaiTransfer: fin.nonTunaiTransfer,
+      nonTunaiQris: fin.nonTunaiQris,
+      nonTunaiOut: fin.nonTunaiOut,
       saldo: fin.saldoKas,
       saldoTunai: fin.saldoTunai,
       saldoNonTunai: fin.saldoNonTunai,
@@ -264,11 +271,19 @@ export function MonthlyReportView({
         saldoBersih: totals.saldo,
         saldoTunai: totals.saldoTunai,
         saldoNonTunai: totals.saldoNonTunai,
+        totalKasMasuk: totals.totalKasMasuk,
+        tunaiIn: totals.tunaiIn,
+        tunaiOut: totals.tunaiOut,
+        nonTunaiTransfer: totals.nonTunaiTransfer,
+        nonTunaiQris: totals.nonTunaiQris,
+        nonTunaiOut: totals.nonTunaiOut,
         tikikuTransfer: totals.tikikuTransfer,
         tikikuQris: totals.tikikuQris,
         corporateTotal: totals.corporateTotal,
         corporatePaid: totals.corporatePaid,
         corporateUnpaid: totals.corporateUnpaid,
+        codPaid: totals.codPaid,
+        codUnpaid: totals.codUnpaid,
         pinjamanMasuk: totals.pinjamanMasuk,
         pembayaranUtang: totals.pembayaranUtang,
         saldoUtang: debtSummary.totalUnpaid,
@@ -324,9 +339,14 @@ export function MonthlyReportView({
               )}
             </span>
           </div>
-          <h2 className="text-xl font-bold text-slate-900">
-            Rekapitulasi Bulanan — {monthName} {selectedYear}
-          </h2>
+          <div className="space-y-0.5">
+            <h2 className="text-xl font-bold text-slate-900 leading-tight">
+              Rekapitulasi Bulanan
+            </h2>
+            <p className="text-xs font-semibold text-[#0040C0]">
+              {monthName} {selectedYear}
+            </p>
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0 no-print">
@@ -375,10 +395,8 @@ export function MonthlyReportView({
           value={formatRupiah(totals.pemasukan)}
           sub={
             totals.pinjamanMasuk > 0
-              ? `+ Pinjaman: ${formatRupiah(totals.pinjamanMasuk)}`
-              : totals.corporatePaid > 0
-                ? `Corp Lunas: ${formatRupiah(totals.corporatePaid)}`
-                : `${byDay.length} hari`
+              ? `+ Pinj. ${formatRupiah(totals.pinjamanMasuk)} · Total ${formatRupiah(totals.totalKasMasuk)}`
+              : `${byDay.length} hari`
           }
         />
         <KpiCard
@@ -387,7 +405,7 @@ export function MonthlyReportView({
           value={formatRupiah(totals.pengeluaran)}
           sub={
             totals.pembayaranUtang > 0
-              ? `Bayar utang: ${formatRupiah(totals.pembayaranUtang)}`
+              ? `Utang ${formatRupiah(totals.pembayaranUtang)} · Kas ${formatRupiah(totals.saldo)}`
               : `Saldo Kas: ${formatRupiah(totals.saldo)}`
           }
         />
@@ -395,29 +413,23 @@ export function MonthlyReportView({
           tone={totals.saldoTunai >= 0 ? 'emerald' : 'red'}
           label="Saldo Tunai"
           value={formatRupiah(totals.saldoTunai)}
-          sub="Kas fisik di tangan"
+          sub={`Masuk ${formatRupiah(totals.tunaiIn)} − Keluar ${formatRupiah(totals.tunaiOut)}`}
         />
         <KpiCard
           tone="indigo"
           label="Saldo Non-Tunai"
           value={formatRupiah(totals.saldoNonTunai)}
           sub={
-            totals.corporatePaid > 0
-              ? 'Tf + QRIS + Corp Lunas'
-              : `Tf: ${formatRupiah(totals.tikikuTransfer)} · QRIS: ${formatRupiah(totals.tikikuQris)}`
+            totals.nonTunaiOut > 0
+              ? `Tf ${formatRupiah(totals.nonTunaiTransfer)} · QRIS ${formatRupiah(totals.nonTunaiQris)} − ${formatRupiah(totals.nonTunaiOut)}`
+              : `Tf: ${formatRupiah(totals.nonTunaiTransfer)} · QRIS: ${formatRupiah(totals.nonTunaiQris)}`
           }
         />
-        <KpiCard
-          tone="amber"
-          label="Tagihan Corporate"
-          value={formatRupiah(totals.corporateUnpaid)}
-          sub={
-            totals.codUnpaid > 0
-              ? `Piutang Corp · COD: ${formatRupiah(totals.codUnpaid)}`
-              : totals.corporatePaid > 0
-                ? `Piutang · Lunas: ${formatRupiah(totals.corporatePaid)}`
-                : 'Piutang belum dibayar'
-          }
+        <PiutangKpiCard
+          corporateUnpaid={totals.corporateUnpaid}
+          codUnpaid={totals.codUnpaid}
+          corporatePaid={totals.corporatePaid}
+          codPaid={totals.codPaid}
         />
         <KpiCard
           tone={debtSummary.totalUnpaid > 0 ? 'rose' : 'slate'}
@@ -490,6 +502,7 @@ export function MonthlyReportView({
             subtitle="Diagram bulat porsi masing-masing kategori pengeluaran bulan ini"
             data={expenseSlices}
             emptyMessage={`Belum ada pengeluaran tercatat di bulan ${monthName} ${selectedYear}.`}
+            onSliceClick={(name) => setSelectedCategory(name)}
           />
         </div>
       </div>
@@ -538,7 +551,7 @@ export function MonthlyReportView({
                       }`}
                     >
                       <td
-                        className={`px-3 py-2 font-medium border-r border-slate-100 truncate ${
+                        className={`px-3 py-2 font-medium border-r border-slate-100 ${
                           isCorp
                             ? c.pemasukan > 0
                               ? 'text-emerald-900'
@@ -548,21 +561,7 @@ export function MonthlyReportView({
                               : 'text-slate-900'
                         }`}
                       >
-                        {c.category}
-                        {isCorp && (
-                          <span
-                            className={`text-[10px] font-semibold ml-1 ${
-                              c.pemasukan > 0 ? 'text-emerald-700' : 'text-amber-700'
-                            }`}
-                          >
-                            {c.pemasukan > 0 ? '· Lunas' : '· Belum Lunas'}
-                          </span>
-                        )}
-                        {isLoanCat && (
-                          <span className="text-[10px] font-semibold ml-1 text-[#BE123C]">
-                            · Bukan Omzet
-                          </span>
-                        )}
+                        <MarqueeText>{c.category}</MarqueeText>
                       </td>
                       <td
                         className={`px-2 py-2 border-r border-slate-100 text-[11px] font-semibold ${
@@ -658,8 +657,8 @@ export function MonthlyReportView({
                       onClick={() => onOpenDate(d.date, !d.hasDaily && d.hasKhusus)}
                       className="hover:bg-blue-50/40 cursor-pointer transition-colors"
                     >
-                      <td className="px-3 py-2 font-semibold text-slate-900 border-r border-slate-100 truncate">
-                        {formatDateID(d.date)}
+                      <td className="px-3 py-2 font-semibold text-slate-900 border-r border-slate-100">
+                        <MarqueeText>{formatDateID(d.date)}</MarqueeText>
                       </td>
                       <td className="px-2 py-2 border-r border-slate-100 text-[11px] font-semibold text-[#0040C0]">
                         <RupiahCell value={d.pemasukan} showZeroDash />
@@ -694,7 +693,7 @@ export function MonthlyReportView({
                             name={d.latestTx.updatedByName || d.latestTx.createdByName}
                             size="xs"
                             className="min-w-0 flex-1 overflow-hidden"
-                            nameClassName="text-slate-600 font-medium truncate"
+                            nameClassName="text-slate-600 font-medium"
                           />
                         </div>
                       </td>
@@ -718,8 +717,13 @@ export function MonthlyReportView({
                     <td className="px-2 py-2.5 border-r border-slate-200 text-[#0040C0]">
                       <RupiahCell value={totals.pemasukan} />
                       {totals.pinjamanMasuk > 0 && (
-                        <div className="text-[10px] font-medium text-[#BE123C] text-right mt-0.5 tabular-nums">
-                          + Pinjaman {formatRupiahCompact(totals.pinjamanMasuk)}
+                        <div className="space-y-0.5 mt-0.5 text-[10px] text-right tabular-nums">
+                          <div className="font-medium text-[#BE123C]">
+                            + Pinj. {formatRupiahCompact(totals.pinjamanMasuk)}
+                          </div>
+                          <div className="font-bold text-slate-800">
+                            Total {formatRupiahCompact(totals.totalKasMasuk)}
+                          </div>
                         </div>
                       )}
                     </td>
@@ -751,6 +755,7 @@ export function MonthlyReportView({
           )}
           onClose={() => setSelectedCategory(null)}
           onOpenDate={onOpenDate}
+          routeKey="monthly"
         />
       )}
     </div>

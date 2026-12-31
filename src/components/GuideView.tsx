@@ -19,6 +19,8 @@ import {
   CloudSun,
 } from 'lucide-react';
 import type { ActiveRoute } from './Sidebar';
+import { getActiveHolidayTheme } from '../lib/holidayTheme';
+import { getHolidayTitleFontClass } from '../lib/mascotAssets';
 import guideDashboardImg from '../assets/images/guide_dashboard_clean_1798618745791.jpg';
 import guideLedgerImg from '../assets/images/guide_ledger_clean_1798618745760.jpg';
 import guideCorporateImg from '../assets/images/guide_corporate_billing_1798618699157.jpg';
@@ -98,7 +100,7 @@ const GUIDE_TOPICS: GuideTopic[] = [
     category: 'Dasar & Akses',
     title: 'Dasbor Keuangan & Pemantauan Kartu KPI Utama',
     summary:
-      'Ikhtisar performa finansial cabang utama secara ringkas meliputi pemasukan usaha, total pengeluaran, saldo tunai, non-tunai, piutang corporate, dan saldo utang.',
+      'Ikhtisar performa finansial Agen Utama Kota Palu secara ringkas meliputi pemasukan usaha, total pengeluaran, saldo tunai, non-tunai, piutang (Corporate & COD), dan saldo utang.',
     icon: LayoutDashboard,
     image: guideDashboardImg,
     imageAlt: 'Ilustrasi dasbor keuangan dan grafik KPI logistik',
@@ -113,17 +115,17 @@ const GUIDE_TOPICS: GuideTopic[] = [
         steps: [
           'Amati Pemasukan Usaha dan Total Pengeluaran untuk mengetahui selisih operasional periode terpilih.',
           'Periksa Saldo Tunai dan Saldo Non-Tunai guna memastikan kecocokan uang fisik di laci serta saldo rekening/QRIS.',
-          'Pantau kartu Tagihan Corporate dan Saldo Utang Harian yang dipisahkan dari pendapatan tunai agar laporan tidak bias.',
+          'Pantau kartu Piutang (Corporate & COD) yang dipisahkan sepenuhnya dari Pemasukan Usaha, Saldo Tunai, dan Saldo Non-Tunai hingga berstatus Lunas.',
         ],
       },
       {
-        heading: 'Pemilih Tahun & Navigasi Cepat',
+        heading: 'Pemilih Tahun, Grafik Interaktif & Navigasi Cepat',
         description:
-          'Pengguna dapat berpindah tahun laporan melalui pemilih tahun pada bilah atas dan menekan kartu bulan atau tombol pintas untuk meninjau rincian harian maupun bulanan.',
+          'Pengguna dapat berpindah tahun laporan melalui pemilih tahun pada bilah atas, menekan kartu saldo, maupun mengklik irisan diagram bulat atau baris kategori untuk membuka rincian lengkap dalam jendela pop-up terpusat.',
         steps: [
           'Gunakan panah kiri/kanan atau daftar tahun di pojok kanan atas untuk mengganti periode tahun.',
-          'Klik kartu Saldo Utang Harian untuk langsung membuka pengelolaan utang dan cicilan.',
-          'Klik grafik atau ringkasan bulan untuk meninjau Rekapitulasi Bulanan secara mendalam.',
+          'Klik kartu Saldo Utang untuk langsung membuka pengelolaan utang dan cicilan.',
+          'Klik grafik/diagram bulat atau baris kategori untuk membuka jendela rincian lengkap yang dilengkapi tombol Unduh JPG HD.',
         ],
       },
     ],
@@ -155,23 +157,23 @@ const GUIDE_TOPICS: GuideTopic[] = [
         ],
       },
       {
-        heading: 'Pengelompokan Kategori & Unduhan JPG',
+        heading: 'Pengelompokan Kategori & Unduhan JPG HD',
         description:
-          'Pada tampilan web, transaksi tambahan dikelompokkan berdasarkan kategori dengan warna hijau kebiruan (teal) agar berbeda dari warna merah pengeluaran maupun biru pemasukan. Pada hasil unduhan JPG, baris subtotal kategori dihilangkan agar tampilan lebih ringkas dan nama akun pengunduh dicantumkan pada catatan kaki.',
+          'Pada tampilan web, transaksi tambahan dikelompokkan berdasarkan kategori dengan warna khusus agar mudah dibedakan. Hasil unduhan JPG menggunakan ukuran huruf besar yang jelas dan resolusi tinggi (HD) sehingga tabel tetap mudah dibaca tanpa harus diperbesar berlebihan.',
         steps: [
           'Buka fitur Cetak atau Unduh JPG pada Laporan Keuangan Harian.',
-          'Amati baris KATEGORI: <NAMA> untuk melihat pengelompokan jenis transaksi harian.',
-          'Periksa bagian kanan bawah hasil JPG untuk memastikan waktu cetak dan nama akun pengunduh.',
+          'Pastikan seluruh Piutang Corporate maupun COD yang belum berstatus Lunas tidak ikut masuk ke Pemasukan Usaha, Saldo Tunai, ataupun Saldo Non-Tunai.',
+          'Periksa bagian kanan bawah hasil JPG untuk memastikan waktu cetak dan informasi resmi PT. TIKI IRHANA BERKAH · Agen Utama Kota Palu.',
         ],
       },
       {
-        heading: 'Catatan / Notes Harian & Sinkronisasi Corporate',
+        heading: 'Catatan / Notes Harian & Sinkronisasi Corporate / COD',
         description:
-          'Panel Catatan / Notes Harian digunakan sebagai rincian pendukung di luar hitungan rekapitulasi utama. Seluruh kiriman dari menu Pengiriman Corporate pada tanggal yang sama tercantum ke dalam catatan ini.',
+          'Panel Catatan / Notes Harian digunakan sebagai rincian pendukung di luar hitungan rekapitulasi utama. Seluruh kiriman dari menu Pengiriman Corporate dan Pengiriman COD pada tanggal yang sama tercantum otomatis dalam kondisi terkunci.',
         steps: [
           'Tuliskan catatan tambahan secara manual (misalnya rincian transfer atau QRIS) lalu tekan Simpan Notes.',
-          'Kiriman Corporate terkunci di baris atas dengan format Pengiriman Corporate Perusahaan ... Resi ... Rp ... sesuai urutan input pada hari tersebut.',
-          'Saat Anda mengubah atau menghapus catatan manual, baris Corporate tetap terjaga dan tidak terhapus secara tidak sengaja.',
+          'Kiriman Corporate terkunci di baris atas dengan format Pengiriman Corporate Perusahaan ... Resi ... sebesar Rp ... sesuai urutan input.',
+          'Kiriman COD terkunci dengan format Pengiriman COD Tujuan ... Resi ... sebesar Rp ... dan tidak menimpa catatan manual Anda.',
         ],
       },
     ],
@@ -205,11 +207,21 @@ const GUIDE_TOPICS: GuideTopic[] = [
       {
         heading: 'Sinkronisasi ke Catatan / Notes Harian',
         description:
-          'Setiap kali pengiriman corporate ditambahkan, diperbarui, atau dihapus, sistem server menyelaraskan daftar kiriman pada hari tersebut ke baris atas Catatan / Notes Harian dalam kondisi terkunci dengan format Pengiriman Corporate Perusahaan ... Resi ... Rp ...',
+          'Setiap kali pengiriman corporate ditambahkan, diperbarui, atau dihapus, sistem server menyelaraskan daftar kiriman pada hari tersebut ke baris atas Catatan / Notes Harian dalam kondisi terkunci dengan format Pengiriman Corporate Perusahaan ... Resi ... sebesar Rp ...',
         steps: [
           'Input dua atau lebih kiriman corporate pada tanggal yang sama melalui menu Pengiriman Corporate.',
           'Buka menu Laporan Keuangan Harian pada tanggal tersebut dan gulir ke panel Catatan / Notes Harian.',
           'Periksa bahwa seluruh nomor resi beserta nominal masing-masing telah tertulis rapi tanpa menimpa catatan manual Anda.',
+        ],
+      },
+      {
+        heading: 'Pengiriman COD (1 Kolom Biaya COD)',
+        description:
+          'Pencatatan kiriman COD cukup mengisi Tujuan, Nomor Resi, dan satu kolom nominal Biaya COD. Nilai COD yang belum berstatus Lunas otomatis tersimpan sebagai Piutang COD dan baru masuk ke Pemasukan serta Saldo setelah ditandai Lunas melalui jendela konfirmasi metode bayar.',
+        steps: [
+          'Buka menu Pengiriman COD dari bilah sisi atau baris tetap di Laporan Keuangan Harian.',
+          'Masukkan Tujuan, Nomor Resi, dan nominal pada kolom Biaya COD lalu simpan.',
+          'Saat paket sudah dibayar di tujuan, klik tombol status untuk membuka jendela pelunasan di tengah layar dan pilih metode pembayaran (Tunai / Transfer / QRIS).',
         ],
       },
       {
@@ -219,12 +231,12 @@ const GUIDE_TOPICS: GuideTopic[] = [
         steps: [
           'Pilih nama perusahaan dan rentang tanggal penagihan yang diperlukan.',
           'Gunakan tombol unduh dokumen/cetak untuk memperoleh rincian siap kirim.',
-          'Perbarui status menjadi Terverifikasi (Lunas) oleh Direktur/Admin setelah pembayaran diterima.',
+          'Perbarui status menjadi Lunas setelah pembayaran diterima agar masuk ke Pemasukan & Saldo.',
         ],
       },
     ],
     tips: [
-      'Apabila tanggal pengiriman corporate diubah, sistem memindahkan baris terkunci tersebut dari tanggal lama ke tanggal baru.',
+      'Apabila tanggal pengiriman corporate atau COD diubah, sistem memindahkan baris terkunci tersebut dari tanggal lama ke tanggal baru.',
     ],
   },
   {
@@ -257,7 +269,7 @@ const GUIDE_TOPICS: GuideTopic[] = [
         steps: [
           'Pilih tahun dan bulan yang ingin dievaluasi pada halaman Rekap Sub Agen.',
           'Tambahkan nama sub agen baru apabila ada mitra wilayah yang belum terdaftar.',
-          'Klik tanggal transaksi pada tabel untuk membuka rincian Laporan Keuangan Harian terkait.',
+          'Klik irisan diagram bulat atau baris nama sub agen untuk membuka jendela rincian lengkap yang dapat diunduh sebagai JPG HD.',
         ],
       },
     ],
@@ -294,8 +306,8 @@ const GUIDE_TOPICS: GuideTopic[] = [
           'Menyajikan konsolidasi laporan dari Januari hingga Desember, lengkap dengan grafik perbandingan arus kas, diagram komposisi kategori, dan fasilitas ekspor laporan JPG sesuai standar tampilan cabang.',
         steps: [
           'Pilih bulan pada Rekapitulasi Bulanan atau tinjau seluruh bulan sekaligus pada Rekapitulasi Tahunan.',
-          'Gunakan tombol Unduh JPG atau Cetak untuk mengarsipkan laporan resmi perusahaan.',
-          'Pastikan transaksi yang perlu diverifikasi telah ditinjau Direktur/Admin sebelum menutup buku bulan.',
+          'Klik irisan diagram bulat atau baris kategori untuk membuka jendela rincian yang otomatis tampil tepat di tengah layar beserta tombol Unduh JPG HD.',
+          'Gunakan tombol Unduh JPG atau Cetak untuk mengarsipkan laporan resmi Agen Utama Kota Palu.',
         ],
       },
     ],
@@ -368,6 +380,8 @@ interface GuideViewProps {
 }
 
 export function GuideView({ onNavigate, canAccessRoute }: GuideViewProps) {
+  const holidayTheme = getActiveHolidayTheme();
+  const titleFontClass = getHolidayTitleFontClass(holidayTheme);
   const [selectedCategory, setSelectedCategory] = useState<(typeof CATEGORIES)[number]>('Semua');
   const [searchQuery, setSearchQuery] = useState('');
   const [activeTopicId, setActiveTopicId] = useState<string>(GUIDE_TOPICS[0].id);
@@ -415,14 +429,17 @@ export function GuideView({ onNavigate, canAccessRoute }: GuideViewProps) {
       {/* Intro Toolbar */}
       <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="space-y-1">
-          <div className="flex items-center gap-2 text-[#002B7F]">
+          <div className="flex flex-wrap items-center gap-2 text-[#002B7F]">
             <BookOpen className="w-5 h-5 shrink-0" />
-            <h2 className="text-base sm:text-lg font-extrabold tracking-tight text-slate-900">
+            <h2 className={`text-base sm:text-lg font-extrabold tracking-tight text-slate-900 ${titleFontClass}`}>
               Panduan Resmi Penggunaan Aplikasi
             </h2>
+            <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200">
+              Tema Aktif: {holidayTheme.sidebarChip}
+            </span>
           </div>
           <p className="text-xs text-slate-600 max-w-2xl leading-relaxed">
-            Pilih modul di panel sebelah kiri atau gunakan kolom pencarian untuk menampilkan petunjuk formal dan langkah kerja terperinci dari setiap fitur.
+            Pilih modul di panel sebelah kiri atau gunakan kolom pencarian untuk menampilkan petunjuk resmi dan langkah kerja terbaru dari setiap fitur PT. TIKI IRHANA BERKAH · Agen Utama Kota Palu.
           </p>
         </div>
 
@@ -631,7 +648,7 @@ export function GuideView({ onNavigate, canAccessRoute }: GuideViewProps) {
               {/* Quick icon legend row (no fluff) */}
               <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-500">
                 <span className="inline-flex items-center gap-1">
-                  <MapPin className="w-3 h-3" /> PT. TIKI IRHANA BERKAH · Cabang Utama Kota Palu
+                  <MapPin className="w-3 h-3" /> PT. TIKI IRHANA BERKAH · Agen Utama Kota Palu
                 </span>
                 <span className="inline-flex items-center gap-1">
                   <ShieldCheck className="w-3 h-3" /> Akses terlindungi otorisasi akun

@@ -13,6 +13,7 @@ import {
   Thermometer,
   Wind,
 } from 'lucide-react';
+import { MarqueeText } from './MarqueeText';
 import type { LiveWeatherState } from '../hooks/useLiveWeatherClock';
 import { formatLiveClockParts, type WeatherAtmosphere } from '../lib/weather';
 
@@ -154,7 +155,7 @@ export function LiveClockWeatherWidget({
               className={`hidden sm:flex items-center gap-0.5 text-[8px] font-medium mt-[1px] max-w-[140px] lg:max-w-[185px] ${isLogin ? 'text-sky-200/90' : 'text-slate-500'}`}
             >
               <MapPin className={`w-2 h-2 shrink-0 ${isLogin ? 'text-sky-300' : 'text-[#0040C0]'}`} />
-              <span className="truncate">{cityRegionText}</span>
+              <MarqueeText className="flex-1">{cityRegionText}</MarqueeText>
             </div>
           )}
         </div>
@@ -171,10 +172,10 @@ export function LiveClockWeatherWidget({
             <div className="min-w-0">
               <div className="flex items-center gap-1 text-[11px] font-semibold text-slate-500">
                 <MapPin className="w-3 h-3 shrink-0 text-[#0040C0]" />
-                <span className="truncate">
+                <MarqueeText className="flex-1">
                   {location.city}
                   {location.region ? `, ${location.region}` : ''}
-                </span>
+                </MarqueeText>
               </div>
               <div className="font-mono text-base font-bold text-slate-900 tabular-nums mt-0.5">
                 {timeHMS}{' '}

@@ -840,3 +840,30 @@ export async function loadReportAssets(palette: ReportCanvasPalette): Promise<{
   const fallbackLogo = await load(REPORT_LOGO_FALLBACK);
   return { logoImg: fallbackLogo, mascotImg, isTransparentLogo: false };
 }
+
+/**
+ * Creates a crisp high-DPI canvas backing store so exported JPGs stay razor-sharp
+ * even when zoomed in on phones or desktops, while safely staying within browser
+ * max-canvas-pixel limits for very tall reports.
+ */
+export function createHdCanvas(
+  logicalWidth: number,
+  logicalHeight: number,
+  targetScale = 2
+): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D; scale: number } {
+  const MAX_PIXELS = 42_000_000;
+  const maxSafeScale = Math.sqrt(MAX_PIXELS / Math.max(1, logicalWidth * logicalHeight));
+  const scale = Math.max(1, Math.min(targetScale, maxSafeScale));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(logicalWidth * scale);
+  canvas.height = Math.round(logicalHeight * scale);
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('Canvas 2D context unavailable');
+  }
+  ctx.scale(scale, scale);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  return { canvas, ctx, scale };
+}
+

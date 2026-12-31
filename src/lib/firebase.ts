@@ -38,6 +38,16 @@ export function createGoogleProvider(options?: {
 export const googleProvider = createGoogleProvider({ forceSelectAccount: true });
 
 export const BOOTSTRAP_ADMIN_EMAIL = 'frzznaim@gmail.com';
+export const BOOTSTRAP_ADMIN_EMAILS = [
+  'frzznaim@gmail.com',
+  'frzzberkas@gmail.com',
+] as const;
+
+export function isBootstrapAdminEmail(email?: string | null): boolean {
+  if (!email) return false;
+  const lower = email.trim().toLowerCase();
+  return BOOTSTRAP_ADMIN_EMAILS.some((allowed) => allowed.toLowerCase() === lower);
+}
 
 export enum OperationType {
   CREATE = 'create',

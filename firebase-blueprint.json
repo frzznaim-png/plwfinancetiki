@@ -226,7 +226,7 @@
         },
         "paymentMethod": {
           "type": "string",
-          "enum": ["Transfer Bank", "Tunai / Kas", "QRIS", "Giro / Cek", "Tempo Korporat"]
+          "enum": ["Transfer Bank", "Tunai / Kas", "QRIS", "Giro / Cek", "Tempo Korporat", "COD (Bayar di Tujuan)"]
         },
         "status": {
           "type": "string",
@@ -271,6 +271,23 @@
         "disc10": {
           "type": "number"
         },
+        "refNo": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "puNo": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "surcharge": {
+          "type": "number"
+        },
+        "packing": {
+          "type": "number"
+        },
+        "insurance": {
+          "type": "number"
+        },
         "createdBy": {
           "type": "string",
           "minLength": 1,
@@ -292,6 +309,33 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 100
+        },
+        "updatedTz": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "updatedTzId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "restoredBy": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "restoredByName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "restoredAtMs": {
+          "type": "number"
+        },
+        "restoredTz": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "restoredTzId": {
+          "type": "string",
+          "maxLength": 64
         },
         "createdAt": {
           "type": "string",
@@ -383,6 +427,451 @@
         }
       },
       "required": ["companyName", "seededMenus", "seededDemoData", "updatedAt"]
+    },
+    "DailyNote": {
+      "title": "DailyNote",
+      "description": "Catatan harian cabang yang tersinkron antar semua akun.",
+      "type": "object",
+      "properties": {
+        "date": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "maxLength": 10
+        },
+        "content": {
+          "type": "string",
+          "maxLength": 5000
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedByName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "updatedTz": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "updatedTzId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["date", "content", "updatedBy", "updatedByName", "updatedAt"]
+    },
+    "DebtRecord": {
+      "title": "DebtRecord",
+      "description": "Catatan utang/pinjaman lintas hari untuk Laporan Harian dan Keuangan Khusus.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "scope": {
+          "type": "string",
+          "enum": ["daily", "khusus"]
+        },
+        "lenderName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "amount": {
+          "type": "number"
+        },
+        "borrowDate": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "maxLength": 10
+        },
+        "paymentMethod": {
+          "type": "string",
+          "enum": ["Transfer Bank", "Tunai / Kas", "QRIS", "Giro / Cek", "Tempo Korporat", "COD (Bayar di Tujuan)"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["belum_terbayar", "sebagian", "sudah_terbayar"]
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "borrowTxId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "repayTxId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "paidDate": {
+          "type": "string",
+          "maxLength": 10
+        },
+        "payments": {
+          "type": "array",
+          "description": "Riwayat cicilan / pelunasan utang."
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdByName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedByName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "updatedTz": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "updatedTzId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "scope", "lenderName", "amount", "borrowDate", "paymentMethod", "status", "borrowTxId", "createdBy", "createdByName", "createdAt", "updatedAt"]
+    },
+    "SharedLists": {
+      "title": "SharedLists",
+      "description": "Daftar kategori tambahan (Harian & Keuangan Khusus) serta Sub Agen tambahan yang tersinkron antar semua akun.",
+      "type": "object",
+      "properties": {
+        "customDailyCategories": {
+          "type": "array",
+          "description": "Daftar kategori tambahan Laporan Harian (maksimal 50 item)."
+        },
+        "customKhususCategories": {
+          "type": "array",
+          "description": "Daftar kategori tambahan Keuangan Khusus (maksimal 50 item)."
+        },
+        "customSubAgens": {
+          "type": "array",
+          "description": "Daftar Sub Agen tambahan (maksimal 50 item)."
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["customDailyCategories", "customKhususCategories", "customSubAgens", "updatedBy", "updatedAt"]
+    },
+    "CloudAccount": {
+      "title": "CloudAccount",
+      "description": "Profil akun terdaftar non-rahasia (tanpa passwordHash) termasuk peran, izin menu, status persetujuan, dan preferensi agar tetap aman saat pembaruan aplikasi.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "username": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 32,
+          "pattern": "^[a-z0-9._\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "role": {
+          "type": "string",
+          "enum": ["direktur", "admin", "karyawan"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "approved", "rejected", "revoked"]
+        },
+        "googleUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "googleEmail": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "googleAvatarUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "hasCustomAvatar": {
+          "type": "boolean"
+        },
+        "branch": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "department": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "createdAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "updatedAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "approvedAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "approvedBy": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "rejectedReason": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "isBuiltIn": {
+          "type": "boolean"
+        },
+        "allowedMenus": {
+          "type": "array",
+          "description": "Daftar menu tambahan yang diizinkan untuk karyawan."
+        },
+        "menuRequests": {
+          "type": "array",
+          "description": "Riwayat pengajuan izin akses menu."
+        },
+        "fullAccessRequest": {
+          "type": "object",
+          "description": "Status pengajuan akses penuh setara direktur."
+        },
+        "preferences": {
+          "type": "object",
+          "description": "Preferensi tampilan dan metode pembayaran akun."
+        },
+        "syncedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "username", "displayName", "role", "status", "branch", "department", "createdAt", "updatedAt", "syncedAt"]
+    },
+    "AccountCredential": {
+      "title": "AccountCredential",
+      "description": "Hash kredensial password ter-salted (scrypt, bukan plaintext) yang hanya dapat dibaca dan diperbarui oleh pemilik akun Google terkait.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "googleUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "passwordHash": {
+          "type": "string",
+          "minLength": 161,
+          "maxLength": 161,
+          "pattern": "^[0-9a-f]{32}:[0-9a-f]{128}$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "googleUid", "passwordHash", "updatedAt"]
+    },
+    "CloudAccountAvatar": {
+      "title": "CloudAccountAvatar",
+      "description": "Foto profil kustom terkompresi (256x256 JPEG data URL) terpisah dari dokumen akun agar kueri akun tetap ringan.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "googleUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "avatarUrl": {
+          "type": "string",
+          "maxLength": 400000
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "avatarUrl", "updatedAt"]
+    },
+    "TrashItem": {
+      "title": "TrashItem",
+      "description": "Riwayat hapus (tempat sampah) transaksi dan utang dengan retensi 5 hari serta kemampuan pulihkan kembali ke menu asalnya.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "entityType": {
+          "type": "string",
+          "enum": ["transaction", "debt"]
+        },
+        "sourceMenu": {
+          "type": "string",
+          "enum": ["daily", "corporate", "cod", "khusus", "utang"]
+        },
+        "sourceLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "entityId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "dateISO": {
+          "type": "string",
+          "maxLength": 10
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "category": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "amount": {
+          "type": "number"
+        },
+        "txType": {
+          "type": "string",
+          "enum": ["pemasukan", "pengeluaran"]
+        },
+        "paymentMethod": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "resi": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "snapshot": {
+          "type": "object",
+          "description": "Salinan data asli sebelum dihapus untuk pemulihan penuh."
+        },
+        "relatedSnapshots": {
+          "type": "array",
+          "description": "Transaksi terkait untuk pemulihan utang."
+        },
+        "deletedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "deletedByName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "deletedAtMs": {
+          "type": "number"
+        },
+        "deletedTz": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "deletedTzId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "restoredBy": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "restoredByName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "restoredAtMs": {
+          "type": "number"
+        },
+        "restoredTz": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "restoredTzId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "entityType", "sourceMenu", "sourceLabel", "entityId", "dateISO", "title", "amount", "txType", "snapshot", "deletedBy", "deletedByName", "deletedAtMs", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -410,9 +899,37 @@
       "schema": { "$ref": "#/entities/AppConfig" },
       "description": "Konfigurasi global perusahaan dan status inisialisasi."
     },
+    "/dailyNotes/{dateId}": {
+      "schema": { "$ref": "#/entities/DailyNote" },
+      "description": "Catatan harian per tanggal."
+    },
     "/corporateCompanies/{companyId}": {
       "schema": { "$ref": "#/entities/CorporateCompany" },
-      "description": "Direktori perusahaan corporate untuk dropdown input harian serta penerbitan Surat Tagihan, Invoice, dan Invoice Attachment."
+      "description": "Direktori perusahaan corporate untuk dropdown input harian serta penerbitan Surat Tagihan dan Invoice."
+    },
+    "/debts/{debtId}": {
+      "schema": { "$ref": "#/entities/DebtRecord" },
+      "description": "Catatan utang/pinjaman lintas hari untuk Laporan Harian dan Keuangan Khusus."
+    },
+    "/sharedMeta/{docId}": {
+      "schema": { "$ref": "#/entities/SharedLists" },
+      "description": "Daftar kategori kustom dan sub agen tambahan bersama."
+    },
+    "/appAccounts/{accountId}": {
+      "schema": { "$ref": "#/entities/CloudAccount" },
+      "description": "Profil akun terdaftar, izin menu, status persetujuan, dan peran (tanpa passwordHash)."
+    },
+    "/accountAvatars/{accountId}": {
+      "schema": { "$ref": "#/entities/CloudAccountAvatar" },
+      "description": "Foto profil kustom akun terpisah dari dokumen akun utama."
+    },
+    "/accountCredentials/{accountId}": {
+      "schema": { "$ref": "#/entities/AccountCredential" },
+      "description": "Hash password scrypt ter-salted milik masing-masing akun Google (hanya bisa dibaca dan diubah oleh pemilik akun)."
+    },
+    "/trashItems/{trashId}": {
+      "schema": { "$ref": "#/entities/TrashItem" },
+      "description": "Riwayat hapus (tempat sampah) transaksi dan utang yang dapat dipulihkan dalam 5 hari."
     }
   }
 }

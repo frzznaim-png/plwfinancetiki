@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { KpiCard } from './KpiCard';
 import { UserAvatarChip } from './UserAvatarChip';
+import { MarqueeText } from './MarqueeText';
 import {
   DAILY_MENU_ID,
   DEFAULT_BRANCH,
@@ -35,7 +36,7 @@ import {
 import type { TransactionInputPayload } from '../lib/firestoreService';
 import type { CreateDebtPayload } from '../lib/serverSync';
 import { downloadSummaryReportAsJpg } from '../lib/summaryReportJpg';
-import { computeFinancialTotals, isNonCashMethod } from '../lib/tikikuBreakdown';
+import { computeFinancialTotals } from '../lib/tikikuBreakdown';
 import {
   formatDateID,
   formatDateTimeWithTzID,
@@ -279,6 +280,7 @@ export function KeuanganKhususView({
     return {
       pemasukan: fin.pemasukanDiterima,
       pinjamanMasuk: fin.pinjamanMasuk,
+      totalKasMasuk: fin.totalKasMasuk,
       pengeluaran: fin.pengeluaran,
       pembayaranUtang: fin.pembayaranUtang,
       saldo: fin.saldoKas,
@@ -303,11 +305,19 @@ export function KeuanganKhususView({
     return {
       pemasukan: fin.pemasukanDiterima,
       pinjamanMasuk: fin.pinjamanMasuk,
+      totalKasMasuk: fin.totalKasMasuk,
+      tunaiIn: fin.tunaiIn,
+      tunaiOut: fin.tunaiOut,
+      nonTunaiTransfer: fin.nonTunaiTransfer,
+      nonTunaiQris: fin.nonTunaiQris,
+      nonTunaiOut: fin.nonTunaiOut,
       pengeluaran: fin.pengeluaran,
       pembayaranUtang: fin.pembayaranUtang,
       saldo: fin.saldoKas,
       saldoTunai: fin.saldoTunai,
       saldoNonTunai: fin.saldoNonTunai,
+      tikikuTransfer: fin.tikikuTransfer,
+      tikikuQris: fin.tikikuQris,
       count: periodKhususTxs.length,
     };
   }, [periodKhususTxs]);
@@ -535,12 +545,6 @@ export function KeuanganKhususView({
   const handleExportJPG = async () => {
     setExportingJpg(true);
     try {
-      let tunaiIn = 0;
-      let tunaiOut = 0;
-      let nonTunaiIn = 0;
-      let nonTunaiOut = 0;
-      let tfIn = 0;
-      let qrisIn = 0;
       let latestTx: FinancialTransaction | null = null;
       let latestMs = 0;
       const catMap = new Map<
@@ -549,20 +553,7 @@ export function KeuanganKhususView({
       >();
 
       for (const tx of periodKhususTxs) {
-        const nonCash = isNonCashMethod(tx.paymentMethod);
         const isLoan = tx.type === 'pemasukan' && isDebtBorrowTransaction(tx);
-        if (tx.type === 'pemasukan') {
-          if (nonCash) {
-            nonTunaiIn += tx.amount;
-            if (/qris/i.test(tx.paymentMethod || '')) qrisIn += tx.amount;
-            else tfIn += tx.amount;
-          } else {
-            tunaiIn += tx.amount;
-          }
-        } else {
-          if (nonCash) nonTunaiOut += tx.amount;
-          else tunaiOut += tx.amount;
-        }
         const cat = tx.category || 'Lain-lain';
         const cEntry = catMap.get(cat) || { category: cat, count: 0, pemasukan: 0, pengeluaran: 0 };
         cEntry.count += 1;
@@ -612,14 +603,20 @@ export function KeuanganKhususView({
         totalPemasukan: periodTotals.pemasukan,
         totalPengeluaran: periodTotals.pengeluaran,
         saldoBersih: periodTotals.saldo,
-        saldoTunai: tunaiIn - tunaiOut,
-        saldoNonTunai: nonTunaiIn - nonTunaiOut,
-        tikikuTransfer: tfIn,
+        saldoTunai: periodTotals.saldoTunai,
+        saldoNonTunai: periodTotals.saldoNonTunai,
+        totalKasMasuk: periodTotals.totalKasMasuk,
+        tunaiIn: periodTotals.tunaiIn,
+        tunaiOut: periodTotals.tunaiOut,
+        nonTunaiTransfer: periodTotals.nonTunaiTransfer,
+        nonTunaiQris: periodTotals.nonTunaiQris,
+        nonTunaiOut: periodTotals.nonTunaiOut,
+        tikikuTransfer: periodTotals.tikikuTransfer,
         pinjamanMasuk: periodTotals.pinjamanMasuk,
         pembayaranUtang: periodTotals.pembayaranUtang,
         saldoUtang: unpaidKhususDebt.total,
         unpaidDebtCount: unpaidKhususDebt.count,
-        tikikuQris: qrisIn,
+        tikikuQris: periodTotals.tikikuQris,
         corporateTotal: 0,
         totalEntries: periodTotals.count,
         latestUpdateLabel: latestTx
@@ -673,9 +670,14 @@ export function KeuanganKhususView({
               )}
             </span>
           </div>
-          <h2 className="text-xl font-bold text-slate-900">
-            Keuangan Khusus — {formatDateID(selectedDate)}
-          </h2>
+          <div className="space-y-0.5">
+            <h2 className="text-xl font-bold text-slate-900 leading-tight">
+              Keuangan Khusus
+            </h2>
+            <p className="text-xs font-semibold text-[#0040C0]">
+              {formatDateID(selectedDate)}
+            </p>
+          </div>
           <p className="text-xs text-slate-500">
             Input pemasukan &amp; pengeluaran harian khusus (Gaji, BPJS, Listrik, Indihome, Inventaris, dll). Hasil input direkap per hari serta terhubung ke Dasbor, Rekapitulasi Bulanan, dan Tahunan.
           </p>
@@ -754,7 +756,7 @@ export function KeuanganKhususView({
           value={formatRupiah(dayTotals.pemasukan)}
           sub={
             dayTotals.pinjamanMasuk > 0
-              ? `+ Pinjaman: ${formatRupiah(dayTotals.pinjamanMasuk)}`
+              ? `+ Pinj. ${formatRupiah(dayTotals.pinjamanMasuk)} · Total ${formatRupiah(dayTotals.totalKasMasuk)}`
               : 'Transaksi khusus hari ini'
           }
         />
@@ -881,9 +883,14 @@ export function KeuanganKhususView({
         <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
           <div>
             <div className="flex items-center gap-2">
-              <h3 className="text-sm font-bold text-slate-900">
-                Daftar Transaksi Khusus — {formatDateID(selectedDate)}
-              </h3>
+              <div className="space-y-0.5">
+                <h3 className="text-sm font-bold text-slate-900 leading-tight">
+                  Daftar Transaksi Khusus
+                </h3>
+                <p className="text-[11px] font-semibold text-[#0040C0]">
+                  {formatDateID(selectedDate)}
+                </p>
+              </div>
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#002B7F]/10 text-[#002B7F] text-[10px] font-bold">
                 <Lock className="w-3 h-3" />
                 Akses Terbatas
@@ -967,8 +974,8 @@ export function KeuanganKhususView({
                       {(() => {
                         const restoredLabel = formatRestoredBadgeID(tx);
                         return restoredLabel ? (
-                          <div className="px-2 pt-0.5 text-[9.5px] font-medium text-emerald-700 leading-tight truncate" title={restoredLabel}>
-                            {restoredLabel}
+                          <div className="px-2 pt-0.5 text-[9.5px] font-medium text-emerald-700 leading-tight" title={restoredLabel}>
+                            <MarqueeText>{restoredLabel}</MarqueeText>
                           </div>
                         ) : null;
                       })()}
@@ -1393,8 +1400,8 @@ export function KeuanganKhususView({
                       active ? 'bg-blue-50/70' : 'hover:bg-blue-50/40'
                     }`}
                   >
-                    <td className="px-3 py-2 font-semibold text-slate-900 border-r border-slate-100 truncate">
-                      {formatDateID(row.date)}
+                    <td className="px-3 py-2 font-semibold text-slate-900 border-r border-slate-100">
+                      <MarqueeText>{formatDateID(row.date)}</MarqueeText>
                     </td>
                     <td className="px-2.5 py-2 border-r border-slate-100 text-[11px] font-semibold text-[#0040C0]">
                       <RupiahCell value={row.pemasukan} showZeroDash />

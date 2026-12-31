@@ -839,7 +839,7 @@ export function getMonthlyTheme(dateInput: Date = new Date()): HolidayTheme {
       },
       corporate: {
         tag: `${cfg.monthName} · Corporate`,
-        title: `Mitra & Tagihan Corporate`,
+        title: `Mitra & Piutang Corporate`,
         subtitle: 'Invoice, surat tagihan, dan piutang perusahaan terpantau rapi setiap hari.',
         bgClass: g[3],
         borderClass: cfg.borderClass,
@@ -847,7 +847,7 @@ export function getMonthlyTheme(dateInput: Date = new Date()): HolidayTheme {
       cod: {
         tag: `${cfg.monthName} · COD`,
         title: `Pengiriman COD (Bayar di Tujuan)`,
-        subtitle: 'Catat ongkir, nilai barang, dan pelunasan otomatis saat paket sampai.',
+        subtitle: 'Catat tujuan, biaya COD, dan pelunasan otomatis saat paket sampai.',
         bgClass: g[3],
         borderClass: cfg.borderClass,
       },

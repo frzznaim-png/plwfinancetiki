@@ -18,12 +18,23 @@ import {
   fetchTrashServer,
   restoreTrashItemServer,
 } from '../lib/serverSync';
+import {
+  deleteTrashPermanentInFirestore,
+  emptyTrashInFirestore,
+  fetchTrashItemsFromFirestore,
+  restoreTrashItemInFirestore,
+} from '../lib/firestoreService';
 import { formatDateID, formatRupiah, formatTimeWithTzID } from '../lib/formatters';
 import { KpiCard } from './KpiCard';
+import { AppModal } from './AppModal';
 import { UserAvatarChip } from './UserAvatarChip';
 
 interface TrashViewProps {
   isAdmin: boolean;
+  firebaseLinked?: boolean;
+  canSeeKhusus?: boolean;
+  currentUserId?: string;
+  currentUserName?: string;
   refreshSignal?: number;
   onRestored?: (item: TrashItem) => void;
 }
@@ -91,7 +102,15 @@ function formatRemainingRetentionID(deletedAtMs: number): { label: string; urgen
   return { label: `Sisa ${days} hari`, urgent: days <= 1 };
 }
 
-export function TrashView({ isAdmin, refreshSignal = 0, onRestored }: TrashViewProps) {
+export function TrashView({
+  isAdmin,
+  firebaseLinked = false,
+  canSeeKhusus = false,
+  currentUserId = '',
+  currentUserName = 'Pegawai TIKI',
+  refreshSignal = 0,
+  onRestored,
+}: TrashViewProps) {
   const [items, setItems] = useState<TrashItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -107,14 +126,16 @@ export function TrashView({ isAdmin, refreshSignal = 0, onRestored }: TrashViewP
     setLoading(true);
     setError(null);
     try {
-      const list = await fetchTrashServer();
+      const list = firebaseLinked
+        ? await fetchTrashItemsFromFirestore(canSeeKhusus || isAdmin)
+        : await fetchTrashServer();
       setItems(list);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal memuat riwayat hapus.');
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [firebaseLinked, canSeeKhusus, isAdmin]);
 
   useEffect(() => {
     void loadTrash();
@@ -157,14 +178,16 @@ export function TrashView({ isAdmin, refreshSignal = 0, onRestored }: TrashViewP
     setError(null);
     setFeedback(null);
     try {
-      const res = await restoreTrashItemServer(item.id);
-      setItems((prev) => prev.map((it) => (it.id === item.id ? res.item : it)));
+      const restoredItem = firebaseLinked
+        ? await restoreTrashItemInFirestore(item, currentUserId, currentUserName)
+        : (await restoreTrashItemServer(item.id)).item;
+      setItems((prev) => prev.map((it) => (it.id === item.id ? restoredItem : it)));
       setFeedback(
         `"${item.title}" berhasil dipulihkan kembali ke ${item.sourceLabel}${
           item.dateISO ? ` (${formatDateID(item.dateISO)})` : ''
         }.`
       );
-      onRestored?.(res.item);
+      onRestored?.(restoredItem);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal memulihkan data.');
     } finally {
@@ -178,7 +201,11 @@ export function TrashView({ isAdmin, refreshSignal = 0, onRestored }: TrashViewP
     setError(null);
     setFeedback(null);
     try {
-      await deleteTrashPermanentServer(confirmPermanent.id);
+      if (firebaseLinked) {
+        await deleteTrashPermanentInFirestore(confirmPermanent.id);
+      } else {
+        await deleteTrashPermanentServer(confirmPermanent.id);
+      }
       setItems((prev) => prev.filter((it) => it.id !== confirmPermanent.id));
       setFeedback(`"${confirmPermanent.title}" dihapus permanen.`);
       setConfirmPermanent(null);
@@ -194,7 +221,9 @@ export function TrashView({ isAdmin, refreshSignal = 0, onRestored }: TrashViewP
     setError(null);
     setFeedback(null);
     try {
-      const removed = await emptyTrashServer();
+      const removed = firebaseLinked
+        ? await emptyTrashInFirestore(items)
+        : await emptyTrashServer();
       setItems((prev) => prev.filter((it) => Boolean(it.restoredAtMs)));
       setFeedback(`${removed} data di tempat sampah dihapus permanen.`);
       setConfirmEmptyOpen(false);
@@ -497,60 +526,86 @@ export function TrashView({ isAdmin, refreshSignal = 0, onRestored }: TrashViewP
 
       {/* Confirm Permanent Delete Modal */}
       {confirmPermanent && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-xl border border-slate-200 max-w-sm w-full p-5 space-y-4 shadow-xl">
-            <h3 className="text-sm font-bold text-slate-900">Hapus Permanen?</h3>
-            <p className="text-xs text-slate-600 leading-relaxed">
-              Data <strong>{confirmPermanent.title}</strong> ({formatRupiah(confirmPermanent.amount)}) akan dihapus permanen dan tidak dapat dipulihkan kembali.
-            </p>
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setConfirmPermanent(null)}
-                className="px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
-              >
-                Batal
-              </button>
-              <button
-                type="button"
-                disabled={busyId === confirmPermanent.id}
-                onClick={() => void handleDeletePermanent()}
-                className="px-3 py-1.5 rounded-lg bg-[#DC2626] text-white text-xs font-semibold hover:bg-red-700 disabled:opacity-50 cursor-pointer"
-              >
-                Hapus Permanen
-              </button>
+        <AppModal onClose={() => setConfirmPermanent(null)}>
+          <div className="bg-white rounded-2xl border border-slate-200 max-w-sm w-full overflow-hidden shadow-2xl">
+            <div className="h-1.5 w-full bg-gradient-to-r from-red-600 to-rose-500" />
+            <div className="p-5 space-y-4">
+              <div className="flex items-start justify-between gap-2">
+                <h3 className="text-sm font-bold text-slate-900">Hapus Permanen?</h3>
+                <button
+                  type="button"
+                  onClick={() => setConfirmPermanent(null)}
+                  aria-label="Tutup"
+                  className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Data <strong>{confirmPermanent.title}</strong> ({formatRupiah(confirmPermanent.amount)}) akan dihapus permanen dan tidak dapat dipulihkan kembali.
+              </p>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setConfirmPermanent(null)}
+                  className="px-3.5 py-2 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  disabled={busyId === confirmPermanent.id}
+                  onClick={() => void handleDeletePermanent()}
+                  className="px-3.5 py-2 rounded-lg bg-[#DC2626] text-white text-xs font-semibold hover:bg-red-700 disabled:opacity-50 cursor-pointer"
+                >
+                  Hapus Permanen
+                </button>
+              </div>
             </div>
           </div>
-        </div>
+        </AppModal>
       )}
 
       {/* Confirm Empty Trash Modal */}
       {confirmEmptyOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-xl border border-slate-200 max-w-sm w-full p-5 space-y-4 shadow-xl">
-            <h3 className="text-sm font-bold text-slate-900">Kosongkan Tempat Sampah?</h3>
-            <p className="text-xs text-slate-600 leading-relaxed">
-              Sebanyak <strong>{counts.active}</strong> data terhapus akan dihapus permanen dan tidak dapat dipulihkan lagi.
-            </p>
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setConfirmEmptyOpen(false)}
-                className="px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
-              >
-                Batal
-              </button>
-              <button
-                type="button"
-                disabled={busyId === '__empty__'}
-                onClick={() => void handleEmptyTrash()}
-                className="px-3 py-1.5 rounded-lg bg-[#DC2626] text-white text-xs font-semibold hover:bg-red-700 disabled:opacity-50 cursor-pointer"
-              >
-                Kosongkan
-              </button>
+        <AppModal onClose={() => setConfirmEmptyOpen(false)}>
+          <div className="bg-white rounded-2xl border border-slate-200 max-w-sm w-full overflow-hidden shadow-2xl">
+            <div className="h-1.5 w-full bg-gradient-to-r from-red-600 to-rose-500" />
+            <div className="p-5 space-y-4">
+              <div className="flex items-start justify-between gap-2">
+                <h3 className="text-sm font-bold text-slate-900">Kosongkan Tempat Sampah?</h3>
+                <button
+                  type="button"
+                  onClick={() => setConfirmEmptyOpen(false)}
+                  aria-label="Tutup"
+                  className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Sebanyak <strong>{counts.active}</strong> data terhapus akan dihapus permanen dan tidak dapat dipulihkan lagi.
+              </p>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setConfirmEmptyOpen(false)}
+                  className="px-3.5 py-2 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  disabled={busyId === '__empty__'}
+                  onClick={() => void handleEmptyTrash()}
+                  className="px-3.5 py-2 rounded-lg bg-[#DC2626] text-white text-xs font-semibold hover:bg-red-700 disabled:opacity-50 cursor-pointer"
+                >
+                  Kosongkan
+                </button>
+              </div>
             </div>
           </div>
-        </div>
+        </AppModal>
       )}
     </div>
   );

@@ -23,6 +23,14 @@ export interface MenuAccessRequest {
   decidedBy?: string;
 }
 
+export interface FullAccessRequest {
+  status: 'pending' | 'approved' | 'rejected';
+  requestedAt: string;
+  reason?: string;
+  decidedAt?: string;
+  decidedBy?: string;
+}
+
 export interface AccountPreferences {
   defaultPaymentMethod?: PaymentMethod;
   autoSyncCorporateNotes?: boolean;
@@ -49,6 +57,7 @@ export interface AppSessionUser {
   isBuiltIn?: boolean;
   allowedMenus?: LockableMenuRoute[];
   menuRequests?: MenuAccessRequest[];
+  fullAccessRequest?: FullAccessRequest;
   preferences?: AccountPreferences;
 }
 
@@ -354,7 +363,7 @@ export interface DailyNote {
   updatedTzId?: string;
 }
 
-export const DEFAULT_BRANCH = 'Cabang Utama Kota Palu';
+export const DEFAULT_BRANCH = 'Agen Utama Kota Palu';
 
 export const TIKI_BRANCHES = [DEFAULT_BRANCH] as const;
 

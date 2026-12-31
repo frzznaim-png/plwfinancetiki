@@ -9,8 +9,8 @@ export interface ParsedCorporateNoteLine {
   fullLine: string;
 }
 
-const CORP_LINE_REGEX = /^Pengiriman Corporate\s+(Perusahaan\s+.+?)\s+Resi\s+(.+?)\s+(Rp\s+[\d.]+)$/;
-const COD_LINE_REGEX = /^Pengiriman COD\s+(Penerima\s+.+?)\s+Resi\s+(.+?)\s+(Rp\s+[\d.]+)$/;
+const CORP_LINE_REGEX = /^Pengiriman Corporate\s+(Perusahaan\s+.+?)\s+Resi\s+(.+?)\s+(?:sebesar\s+)?(Rp\s+[\d.]+)$/i;
+const COD_LINE_REGEX = /^Pengiriman COD\s+((?:Tujuan|Penerima)\s+.+?)\s+Resi\s+(.+?)\s+(?:sebesar\s+)?(Rp\s+[\d.]+)$/i;
 
 export function normalizeCompanyLabel(rawName: string): string {
   const cleaned = rawName
@@ -21,14 +21,17 @@ export function normalizeCompanyLabel(rawName: string): string {
   return `Perusahaan ${cleaned}`;
 }
 
-export function normalizeCodRecipientLabel(rawName: string): string {
+export function normalizeCodDestinationLabel(rawName: string): string {
   const cleaned = rawName
     .replace(/^pengiriman\s+cod\s*/i, '')
+    .replace(/^tujuan\s+/i, '')
     .replace(/^penerima\s+/i, '')
     .trim();
-  if (!cleaned) return 'Penerima -';
-  return `Penerima ${cleaned}`;
+  if (!cleaned) return 'Tujuan -';
+  return `Tujuan ${cleaned}`;
 }
+
+export const normalizeCodRecipientLabel = normalizeCodDestinationLabel;
 
 export function formatCorporateNoteLine(params: {
   companyName: string;
@@ -39,19 +42,20 @@ export function formatCorporateNoteLine(params: {
   const resiPart = (params.resi || '').trim() || '-';
   const amt = Math.max(0, Math.round(Number(params.amount || 0)));
   const amountPart = `Rp ${amt.toLocaleString('id-ID')}`;
-  return `Pengiriman Corporate ${companyPart} Resi ${resiPart} ${amountPart}`;
+  return `Pengiriman Corporate ${companyPart} Resi ${resiPart} sebesar ${amountPart}`;
 }
 
 export function formatCodNoteLine(params: {
-  recipientName: string;
+  recipientName?: string;
+  destination?: string;
   resi: string;
   amount: number;
 }): string {
-  const recipientPart = normalizeCodRecipientLabel(params.recipientName);
+  const destPart = normalizeCodDestinationLabel(params.destination || params.recipientName || '');
   const resiPart = (params.resi || '').trim() || '-';
   const amt = Math.max(0, Math.round(Number(params.amount || 0)));
   const amountPart = `Rp ${amt.toLocaleString('id-ID')}`;
-  return `Pengiriman COD ${recipientPart} Resi ${resiPart} ${amountPart}`;
+  return `Pengiriman COD ${destPart} Resi ${resiPart} sebesar ${amountPart}`;
 }
 
 export function parseCorporateNoteLine(line: string): ParsedCorporateNoteLine | null {
@@ -63,17 +67,18 @@ export function parseCorporateNoteLine(line: string): ParsedCorporateNoteLine | 
       companyPart: corpMatch[1],
       resiPart: corpMatch[2],
       amountPart: corpMatch[3],
-      fullLine: trimmed,
+      fullLine: `Pengiriman Corporate ${corpMatch[1]} Resi ${corpMatch[2]} sebesar ${corpMatch[3]}`,
     };
   }
   const codMatch = trimmed.match(COD_LINE_REGEX);
   if (codMatch) {
+    const destLabel = normalizeCodDestinationLabel(codMatch[1]);
     return {
       kind: 'cod',
-      companyPart: codMatch[1],
+      companyPart: destLabel,
       resiPart: codMatch[2],
       amountPart: codMatch[3],
-      fullLine: trimmed,
+      fullLine: `Pengiriman COD ${destLabel} Resi ${codMatch[2]} sebesar ${codMatch[3]}`,
     };
   }
   return null;

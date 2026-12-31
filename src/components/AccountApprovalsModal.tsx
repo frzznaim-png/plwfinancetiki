@@ -13,7 +13,11 @@ import {
   KeyRound,
   Lock,
   LockOpen,
+  Crown,
+  Cloud,
 } from 'lucide-react';
+import { MarqueeText } from './MarqueeText';
+import { AppModal } from './AppModal';
 import {
   LOCKABLE_MENU_ITEMS,
   type AppSessionUser,
@@ -59,9 +63,21 @@ export function AccountApprovalsModal({
   onChanged,
   liveRefreshKey = 0,
 }: AccountApprovalsModalProps) {
-  const { refreshPendingCount, syncFirestoreUserActive } = useAuth();
+  const {
+    sessionUser,
+    firebaseUser,
+    firebaseLinked,
+    cloudSyncBusy,
+    refreshPendingCount,
+    syncFirestoreUserActive,
+    syncFirestoreUserRole,
+    syncAccountToCloud,
+    deleteAccountFromCloud,
+    syncAllCloud,
+  } = useAuth();
   const [accounts, setAccounts] = useState<AppSessionUser[]>([]);
   const [loading, setLoading] = useState(false);
+  const [syncingCloud, setSyncingCloud] = useState(false);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
@@ -114,7 +130,7 @@ export function AccountApprovalsModal({
         credentials: 'include',
         body: JSON.stringify({}),
       });
-      const data = (await resp.json()) as { error?: string };
+      const data = (await resp.json()) as { account?: AppSessionUser; error?: string };
       if (!resp.ok) {
         setErrorMsg(data.error || 'Gagal memproses permintaan.');
         return;
@@ -125,6 +141,14 @@ export function AccountApprovalsModal({
           await syncFirestoreUserActive(acc.googleUid, true);
         } else if (action === 'reject' || action === 'revoke') {
           await syncFirestoreUserActive(acc.googleUid, false);
+        }
+      }
+
+      if (firebaseLinked) {
+        if (action === 'delete') {
+          await deleteAccountFromCloud(acc.id);
+        } else if (data.account) {
+          await syncAccountToCloud(data.account);
         }
       }
 
@@ -160,10 +184,13 @@ export function AccountApprovalsModal({
         credentials: 'include',
         body: JSON.stringify({ route, allow }),
       });
-      const data = (await resp.json()) as { error?: string };
+      const data = (await resp.json()) as { account?: AppSessionUser; error?: string };
       if (!resp.ok) {
         setErrorMsg(data.error || 'Gagal memperbarui izin menu.');
         return;
+      }
+      if (firebaseLinked && data.account) {
+        await syncAccountToCloud(data.account);
       }
       const menuName = MENU_LABEL_MAP.get(route) || route;
       setNoticeMsg(
@@ -180,8 +207,63 @@ export function AccountApprovalsModal({
     }
   };
 
+  const updateAccountRole = async (
+    acc: AppSessionUser,
+    payload: { role?: 'direktur' | 'karyawan'; decision?: 'reject' }
+  ) => {
+    const key = `role:${acc.id}`;
+    setBusyKey(key);
+    setErrorMsg(null);
+    setNoticeMsg(null);
+    try {
+      const resp = await fetch(`/api/accounts/${encodeURIComponent(acc.id)}/role`, {
+        method: 'POST',
+        headers: JSON_HEADERS,
+        credentials: 'include',
+        body: JSON.stringify(payload),
+      });
+      const data = (await resp.json()) as { account?: AppSessionUser; error?: string };
+      if (!resp.ok) {
+        setErrorMsg(data.error || 'Gagal memperbarui peran akun.');
+        return;
+      }
+      if (acc.googleUid && payload.decision !== 'reject' && payload.role) {
+        await syncFirestoreUserRole(
+          acc.googleUid,
+          payload.role === 'direktur' ? 'admin' : 'karyawan'
+        );
+      }
+      if (firebaseLinked && data.account) {
+        await syncAccountToCloud(data.account);
+      }
+      if (payload.decision === 'reject') {
+        setNoticeMsg(`Pengajuan akses penuh (Setara Direktur) dari @${acc.username} ditolak.`);
+      } else if (payload.role === 'direktur') {
+        setNoticeMsg(
+          `Akun @${acc.username} sekarang memiliki akses PENUH Setara Direktur (termasuk mengelola izin akun lain).`
+        );
+      } else {
+        setNoticeMsg(`Peran akun @${acc.username} dikembalikan menjadi Karyawan.`);
+      }
+      await loadAccounts();
+      onChanged?.();
+    } catch {
+      setErrorMsg('Gagal menghubungi server.');
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
   const pendingAccounts = accounts.filter((a) => !a.isBuiltIn && a.status === 'pending');
   const otherAccounts = accounts.filter((a) => a.isBuiltIn || a.status !== 'pending');
+
+  const pendingFullAccessAccounts = accounts.filter(
+    (a) =>
+      !a.isBuiltIn &&
+      a.status === 'approved' &&
+      a.role === 'karyawan' &&
+      a.fullAccessRequest?.status === 'pending'
+  );
 
   const pendingMenuItems = accounts.flatMap((acc) => {
     if (acc.isBuiltIn || acc.status !== 'approved') return [];
@@ -192,9 +274,9 @@ export function AccountApprovalsModal({
   });
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-[2px] flex items-center justify-center p-4 no-print">
+    <AppModal onClose={onClose} className="no-print">
       <div
-        className={`tiki-enter-dashboard bg-white rounded-2xl border border-slate-200/80 shadow-2xl w-full max-w-4xl max-h-[88vh] flex flex-col overflow-hidden ${holidayTheme.loginCardBorderClass}`}
+        className={`bg-white rounded-2xl border border-slate-200/80 shadow-2xl w-full max-w-4xl max-h-[88vh] flex flex-col overflow-hidden ${holidayTheme.loginCardBorderClass}`}
       >
         {/* Top themed accent ribbon */}
         <div
@@ -214,15 +296,15 @@ export function AccountApprovalsModal({
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
-                <h3 className={`text-base font-bold truncate ${titleFontClass}`}>
-                  Notifikasi &amp; Izin Akses Akun / Menu
+                <h3 className={`text-base font-bold min-w-0 ${titleFontClass}`}>
+                  <MarqueeText>Notifikasi &amp; Izin Akses Akun / Menu</MarqueeText>
                 </h3>
                 <span className={`hidden sm:inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold ${holidayTheme.badgeClass}`}>
                   {holidayTheme.sidebarChip}
                 </span>
               </div>
-              <p className={`text-[11px] truncate ${holidayTheme.subtitleClass}`}>
-                DIREKTUR &amp; ADMIN TIKI PLW · Atur izin login karyawan &amp; akses menu terkunci
+              <p className={`text-[11px] ${holidayTheme.subtitleClass}`}>
+                <MarqueeText>DIREKTUR &amp; ADMIN TIKI PLW · Atur izin login karyawan &amp; akses menu terkunci</MarqueeText>
               </p>
             </div>
           </div>
@@ -234,6 +316,57 @@ export function AccountApprovalsModal({
               size="xs"
               className="hidden sm:block w-10 h-10 -my-1 tiki-mascot-bob"
             />
+            <button
+              type="button"
+              disabled={syncingCloud || cloudSyncBusy || loading}
+              onClick={async () => {
+                setSyncingCloud(true);
+                setErrorMsg(null);
+                setNoticeMsg(null);
+                try {
+                  const res = await syncAllCloud({
+                    forceSelectAccount: !firebaseLinked,
+                    linkServerEmail: true,
+                    reconcileAccounts: true,
+                  });
+                  if (!res.ok) {
+                    setErrorMsg(res.error || 'Gagal menyinkronkan akun dengan cloud.');
+                    return;
+                  }
+                  const rec = res.reconciled;
+                  setNoticeMsg(
+                    rec
+                      ? `Sinkronisasi cloud selesai (${res.email || 'Google'}): ${rec.pushedCount} akun tersimpan permanen di cloud${
+                          rec.restoredCount > 0 ? `, ${rec.restoredCount} akun dipulihkan` : ''
+                        }.`
+                      : `Akun Google (${res.email || firebaseUser?.email || 'terverifikasi'}) & Cloud Firestore sudah tersinkron.`
+                  );
+                  await loadAccounts();
+                  onChanged?.();
+                } finally {
+                  setSyncingCloud(false);
+                }
+              }}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-white text-[11px] font-semibold cursor-pointer disabled:opacity-50 ${
+                firebaseLinked
+                  ? 'bg-emerald-500/25 hover:bg-emerald-500/35 border-emerald-300/40'
+                  : 'bg-white/15 hover:bg-white/25 border-white/25'
+              }`}
+              title={
+                firebaseLinked
+                  ? `Tersinkron ke ${firebaseUser?.email || 'Cloud'} — klik untuk sinkron ulang seluruh akun`
+                  : 'Hubungkan Google & sinkronkan seluruh akun ke Cloud Firestore'
+              }
+            >
+              <Cloud className={`w-3.5 h-3.5 ${syncingCloud || cloudSyncBusy ? 'animate-pulse' : ''}`} />
+              <span className="hidden sm:inline">
+                {syncingCloud || cloudSyncBusy
+                  ? 'Menyinkron...'
+                  : firebaseLinked
+                    ? 'Sinkron Cloud'
+                    : 'Hubungkan & Sinkron'}
+              </span>
+            </button>
             <button
               type="button"
               onClick={() => void loadAccounts()}
@@ -301,8 +434,8 @@ export function AccountApprovalsModal({
                             Menunggu Izin
                           </span>
                         </div>
-                        <p className="text-[11px] text-slate-600 truncate">
-                          Email Google: <strong>{acc.googleEmail || '—'}</strong> · Daftar: {formatTimestamp(acc.createdAt)}
+                        <p className="text-[11px] text-slate-600">
+                          <MarqueeText>Email Google: <strong>{acc.googleEmail || '—'}</strong> · Daftar: {formatTimestamp(acc.createdAt)}</MarqueeText>
                         </p>
                       </div>
 
@@ -337,7 +470,80 @@ export function AccountApprovalsModal({
             )}
           </div>
 
-          {/* Section 2: Pending Menu Access Requests */}
+          {/* Section 2: Pending Full Access (Director-Equivalent) Requests */}
+          {pendingFullAccessAccounts.length > 0 && (
+            <div className="space-y-2.5">
+              <h4 className="text-xs font-bold uppercase tracking-wide text-purple-900 flex items-center gap-1.5">
+                <Crown className="w-4 h-4 text-purple-600" />
+                Pengajuan Akses Penuh — Setara Direktur ({pendingFullAccessAccounts.length})
+              </h4>
+              <div className="space-y-2.5">
+                {pendingFullAccessAccounts.map((acc) => {
+                  const busy = busyKey === `role:${acc.id}`;
+                  const req = acc.fullAccessRequest;
+                  return (
+                    <div
+                      key={`full-${acc.id}`}
+                      className="bg-purple-50/80 border border-purple-200 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3"
+                    >
+                      <div className="space-y-1 min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-bold text-slate-900">
+                            {acc.displayName}
+                          </span>
+                          <span className="px-2 py-0.5 rounded bg-white border border-purple-200 font-mono text-[11px] font-bold text-purple-900">
+                            @{acc.username}
+                          </span>
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-purple-700 text-white text-[10px] font-semibold">
+                            <Crown className="w-3 h-3" />
+                            Setara Direktur
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-purple-900/90">
+                          Akan mendapat akses semua menu serta wewenang menyetujui/mengelola izin akun lain.
+                        </p>
+                        {req?.reason && (
+                          <p className="text-xs text-slate-700 bg-white/80 border border-purple-100 rounded-md px-2.5 py-1.5">
+                            Alasan: &ldquo;{req.reason}&rdquo;
+                          </p>
+                        )}
+                        <p className="text-[11px] text-slate-500">
+                          Diajukan: {formatTimestamp(req?.requestedAt)}
+                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void updateAccountRole(acc, { role: 'direktur' })}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                        >
+                          {busy ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                          )}
+                          Izinkan Penuh
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void updateAccountRole(acc, { decision: 'reject' })}
+                          className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border border-red-300 bg-white hover:bg-red-50 text-red-700 disabled:opacity-50 cursor-pointer"
+                        >
+                          <XCircle className="w-3.5 h-3.5" />
+                          Tolak
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Section 3: Pending Menu Access Requests */}
           <div className="space-y-2.5">
             <h4 className="text-xs font-bold uppercase tracking-wide text-[#002B7F] flex items-center gap-1.5">
               <KeyRound className="w-4 h-4 text-[#0040C0]" />
@@ -447,7 +653,9 @@ export function AccountApprovalsModal({
                             </p>
                             <p className="text-[10px] text-slate-500">
                               {acc.role === 'direktur'
-                                ? 'Direktur (Penuh)'
+                                ? acc.isBuiltIn
+                                  ? 'Direktur Utama (Penuh)'
+                                  : 'Setara Direktur (Penuh)'
                                 : acc.role === 'admin'
                                   ? 'Admin (Penuh)'
                                   : 'Karyawan'}
@@ -455,9 +663,27 @@ export function AccountApprovalsModal({
                           </td>
                           <td className="px-3 py-2.5">
                             {acc.isBuiltIn || acc.role !== 'karyawan' ? (
-                              <span className="text-[11px] font-medium text-emerald-700">
-                                Semua menu terbuka
-                              </span>
+                              <div className="space-y-1.5">
+                                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700">
+                                  <Crown className="w-3 h-3 text-purple-600" />
+                                  Semua menu &amp; izin akun terbuka
+                                </span>
+                                {!acc.isBuiltIn && acc.id !== sessionUser?.id && (
+                                  <div>
+                                    <button
+                                      type="button"
+                                      disabled={busyKey === `role:${acc.id}`}
+                                      onClick={() => void updateAccountRole(acc, { role: 'karyawan' })}
+                                      className="inline-flex items-center gap-1 px-2 py-1 rounded text-[10px] font-semibold border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 cursor-pointer disabled:opacity-50"
+                                    >
+                                      {busyKey === `role:${acc.id}` && (
+                                        <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                                      )}
+                                      Turunkan ke Karyawan
+                                    </button>
+                                  </div>
+                                )}
+                              </div>
                             ) : (
                               <div className="flex flex-wrap gap-1.5">
                                 {LOCKABLE_MENU_ITEMS.map((item) => {
@@ -493,6 +719,22 @@ export function AccountApprovalsModal({
                                     </button>
                                   );
                                 })}
+                                {acc.status === 'approved' && (
+                                  <button
+                                    type="button"
+                                    disabled={busyKey === `role:${acc.id}`}
+                                    onClick={() => void updateAccountRole(acc, { role: 'direktur' })}
+                                    className="inline-flex items-center gap-1 px-2 py-1 rounded text-[10px] font-semibold border border-purple-300 bg-purple-50 text-purple-800 hover:bg-purple-100 transition-colors cursor-pointer disabled:opacity-45"
+                                    title="Berikan akses penuh setara akun Direktur (termasuk mengelola izin akun lain)"
+                                  >
+                                    {busyKey === `role:${acc.id}` ? (
+                                      <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                                    ) : (
+                                      <Crown className="w-2.5 h-2.5" />
+                                    )}
+                                    Setara Direktur
+                                  </button>
+                                )}
                               </div>
                             )}
                           </td>
@@ -588,6 +830,6 @@ export function AccountApprovalsModal({
           </button>
         </div>
       </div>
-    </div>
+    </AppModal>
   );
 }

@@ -8,13 +8,24 @@ import {
 import { doc, getDoc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
 import {
   auth,
-  BOOTSTRAP_ADMIN_EMAIL,
+  isBootstrapAdminEmail,
   createGoogleProvider,
   db,
   googleProvider,
   testConnection,
 } from '../lib/firebase';
-import { ensureDefaultMenusForAdmin } from '../lib/firestoreService';
+import {
+  deleteCloudAccountFromFirestore,
+  ensureDefaultMenusForAdmin,
+  fetchAllCloudAvatarsFromFirestore,
+  syncCloudAccountToFirestore,
+  updateUserRoleByAdmin,
+} from '../lib/firestoreService';
+import {
+  forgetRememberedAccount,
+  maskEmailForLocalCache,
+  rememberAccountOnDevice,
+} from '../lib/rememberedAccounts';
 import type {
   AppSessionUser,
   LockableMenuRoute,
@@ -112,11 +123,39 @@ interface AuthContextValue {
   firebaseUser: User | null;
   firebaseReady: boolean;
   firebaseLinked: boolean;
+  cloudSyncVersion: number;
+  cloudSyncBusy: boolean;
   googleAutoLinkStatus: 'idle' | 'linking' | 'linked' | 'blocked' | 'cancelled' | 'error';
   googleAutoLinkMessage: string | null;
 
   // Actions
-  loginWithCredentials: (username: string, password: string) => Promise<{ ok: boolean; error?: string; code?: string }>;
+  loginWithCredentials: (
+    username: string,
+    password: string,
+    options?: { skipGlobalError?: boolean }
+  ) => Promise<{ ok: boolean; user?: AppSessionUser; error?: string; code?: string }>;
+  loginWithGoogle: (options?: {
+    expectedUsername?: string;
+    loginHint?: string;
+    keepCurrentSessionOnFail?: boolean;
+  }) => Promise<{ ok: boolean; user?: AppSessionUser; restoredFromCloud?: boolean; error?: string; code?: string }>;
+  reconcileAccountsFromCloud: () => Promise<{ ok: boolean; restoredCount: number; updatedCount: number; pushedCount: number; error?: string }>;
+  syncAllCloud: (options?: {
+    forceSelectAccount?: boolean;
+    loginHint?: string;
+    autoAttempt?: boolean;
+    linkServerEmail?: boolean;
+    reconcileAccounts?: boolean;
+  }) => Promise<{
+    ok: boolean;
+    email?: string;
+    gmailLinked?: boolean;
+    gmailMessage?: string;
+    reconciled?: { restoredCount: number; updatedCount: number; pushedCount: number };
+    error?: string;
+  }>;
+  syncAccountToCloud: (account: AppSessionUser, options?: { syncAvatar?: boolean; avatarOverride?: string | null }) => Promise<void>;
+  deleteAccountFromCloud: (accountId: string) => Promise<void>;
   verifyGoogleForRegister: () => Promise<{ ok: boolean; data?: GoogleRegisterState; error?: string }>;
   checkRegistrationStatus: (idToken?: string) => Promise<{ ok: boolean; account: AppSessionUser | null; error?: string }>;
   registerWithGoogle: (params: {
@@ -134,7 +173,12 @@ interface AuthContextValue {
     reason?: string
   ) => Promise<{ ok: boolean; error?: string; alreadyAllowed?: boolean }>;
   cancelMenuRequest: (route: LockableMenuRoute) => Promise<{ ok: boolean; error?: string }>;
+  requestFullAccess: (
+    reason?: string
+  ) => Promise<{ ok: boolean; error?: string; alreadyAllowed?: boolean }>;
+  cancelFullAccessRequest: () => Promise<{ ok: boolean; error?: string }>;
   syncFirestoreUserActive: (googleUid: string, isActive: boolean) => Promise<void>;
+  syncFirestoreUserRole: (googleUid: string, role: 'admin' | 'karyawan') => Promise<void>;
   updateProfileAvatar: (avatarDataUrl: string | null) => Promise<{ ok: boolean; error?: string }>;
   resolveUserAvatar: (query: {
     uid?: string | null;
@@ -150,7 +194,9 @@ interface AuthContextValue {
     preferences?: AppSessionUser['preferences'];
   }) => Promise<{ ok: boolean; error?: string }>;
   changeUsername: (newUsername: string, currentPassword: string) => Promise<{ ok: boolean; error?: string }>;
-  linkGoogleAccountForVerification: () => Promise<{ ok: boolean; error?: string }>;
+  linkGoogleAccountForVerification: (options?: {
+    forceSelectAccount?: boolean;
+  }) => Promise<{ ok: boolean; error?: string }>;
   sendPasswordChangeOtp: () => Promise<{ ok: boolean; maskedEmail?: string; smtpConfigured?: boolean; error?: string }>;
   changePassword: (params: {
     newPassword: string;
@@ -158,6 +204,10 @@ interface AuthContextValue {
     otpCode?: string;
     useGooglePopup?: boolean;
   }) => Promise<{ ok: boolean; message?: string; error?: string }>;
+  deleteOwnAccount: (params: {
+    currentPassword?: string;
+    useGooglePopup?: boolean;
+  }) => Promise<{ ok: boolean; message?: string; error?: string; code?: string }>;
   requestPasswordResetOtp: (identifier: string) => Promise<{ ok: boolean; smtpConfigured?: boolean; message?: string; error?: string }>;
   confirmPasswordResetOtp: (identifier: string, code: string, newPassword: string) => Promise<{ ok: boolean; username?: string; message?: string; error?: string }>;
   resetPasswordWithGoogle: (newPassword: string) => Promise<{ ok: boolean; username?: string; message?: string; error?: string }>;
@@ -173,7 +223,10 @@ function toCompatProfile(user: AppSessionUser): UserProfile {
     uid: user.googleUid || user.id,
     displayName: user.displayName,
     role: user.role === 'direktur' ? 'direktur' : user.role === 'admin' ? 'admin' : 'karyawan',
-    branch: user.branch || 'Cabang Utama Kota Palu',
+    branch:
+      !user.branch || user.branch.trim().toLowerCase() === 'cabang utama kota palu'
+        ? 'Agen Utama Kota Palu'
+        : user.branch,
     department: user.department || 'Operasional Cabang',
     avatarUrl: user.avatarUrl || user.googleAvatarUrl,
     isActive: user.status === 'approved',
@@ -215,6 +268,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [authError, setAuthError] = useState<string | null>(null);
   const [sessionExpiredNotice, setSessionExpiredNotice] = useState<string | null>(null);
   const [pendingCount, setPendingCount] = useState(0);
+  const [cloudSyncVersion, setCloudSyncVersion] = useState(0);
+  const [cloudSyncBusy, setCloudSyncBusy] = useState(false);
   const [googleAutoLinkStatus, setGoogleAutoLinkStatus] = useState<
     'idle' | 'linking' | 'linked' | 'blocked' | 'cancelled' | 'error'
   >('idle');
@@ -237,8 +292,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // Ensure Firestore user doc exists when a verified Google user is signed in
   const provisionFirebaseProfile = useCallback(async (user: User) => {
     if (!user.emailVerified) return;
-    const isBootstrap =
-      (user.email || '').toLowerCase() === BOOTSTRAP_ADMIN_EMAIL.toLowerCase();
+    const isBootstrap = isBootstrapAdminEmail(user.email);
 
     try {
       if (isBootstrap) {
@@ -261,7 +315,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           uid: user.uid,
           displayName: (user.displayName || user.email?.split('@')[0] || 'Pegawai TIKI').slice(0, 100),
           role: isBootstrap ? 'admin' : 'karyawan',
-          branch: 'Cabang Utama Kota Palu',
+          branch: 'Agen Utama Kota Palu',
           department: isBootstrap ? 'Keuangan & Akuntansi' : 'Operasional Cabang',
           isActive: true,
           createdAt: serverTimestamp(),
@@ -317,13 +371,52 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (user && user.emailVerified) {
         setGoogleAutoLinkStatus('linked');
         setGoogleAutoLinkMessage(null);
-        void provisionFirebaseProfile(user);
       } else {
         setGoogleAutoLinkStatus((prev) => (prev === 'linked' ? 'idle' : prev));
       }
     });
     return () => unsub();
-  }, [provisionFirebaseProfile]);
+  }, []);
+
+  // Only provision active Firestore staff profile after the user is authenticated and approved in the app
+  useEffect(() => {
+    if (
+      firebaseUser &&
+      firebaseUser.emailVerified &&
+      sessionUser &&
+      sessionUser.status === 'approved'
+    ) {
+      void provisionFirebaseProfile(firebaseUser);
+    }
+  }, [firebaseUser, sessionUser?.id, sessionUser?.status, provisionFirebaseProfile]);
+
+  // Remember non-sensitive account metadata on this device for quick switching in "Ganti Akun"
+  useEffect(() => {
+    if (sessionUser && sessionUser.status === 'approved') {
+      rememberAccountOnDevice({
+        id: sessionUser.id,
+        username: sessionUser.username,
+        displayName: sessionUser.displayName,
+        role: sessionUser.role,
+        branch: sessionUser.branch,
+        avatarUrl: sessionUser.avatarUrl,
+        googleAvatarUrl: sessionUser.googleAvatarUrl,
+        hasGoogleLinked: Boolean(sessionUser.googleUid || sessionUser.googleEmail),
+        googleEmailHint: maskEmailForLocalCache(sessionUser.googleEmail),
+      });
+    }
+  }, [
+    sessionUser?.id,
+    sessionUser?.username,
+    sessionUser?.displayName,
+    sessionUser?.role,
+    sessionUser?.branch,
+    sessionUser?.avatarUrl,
+    sessionUser?.googleAvatarUrl,
+    sessionUser?.googleEmail,
+    sessionUser?.googleUid,
+    sessionUser?.status,
+  ]);
 
   // Initial server session check (enforces 6-hour post-exit timeout)
   useEffect(() => {
@@ -559,16 +652,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, [sessionUser?.id, sessionUser?.role, refreshSessionUser]);
 
-  const loginWithCredentials = async (username: string, password: string) => {
-    setAuthError(null);
-    setSessionExpiredNotice(null);
+  const loginWithCredentials = async (
+    username: string,
+    password: string,
+    options?: { skipGlobalError?: boolean }
+  ) => {
+    if (!options?.skipGlobalError) {
+      setAuthError(null);
+      setSessionExpiredNotice(null);
+    }
     setAuthLoading(true);
     try {
+      const firebaseIdToken = auth.currentUser?.emailVerified
+        ? await auth.currentUser.getIdToken().catch(() => undefined)
+        : undefined;
       const resp = await fetch('/api/auth/login', {
         method: 'POST',
         headers: JSON_HEADERS,
         credentials: 'include',
-        body: JSON.stringify({ username, password }),
+        body: JSON.stringify({ username, password, firebaseIdToken }),
       });
       const data = (await resp.json()) as {
         authenticated?: boolean;
@@ -579,12 +681,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       };
       if (!resp.ok || !data.authenticated || !data.user) {
         const msg = data.error || 'Gagal login. Periksa username dan password Anda.';
-        setAuthError(msg);
+        if (!options?.skipGlobalError) setAuthError(msg);
         return { ok: false, error: msg, code: data.code };
       }
       const now = Date.now();
       setStoredLastActive(now);
       lastHeartbeatRef.current = now;
+      setAuthError(null);
+      setSessionExpiredNotice(null);
       setSessionUser(data.user);
       setPendingCount(data.pendingCount || 0);
 
@@ -597,15 +701,190 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setGoogleAutoLinkMessage(null);
       }
 
-      return { ok: true };
+      return { ok: true, user: data.user };
     } catch {
       const msg = 'Tidak dapat terhubung ke server login. Silakan coba lagi.';
-      setAuthError(msg);
+      if (!options?.skipGlobalError) setAuthError(msg);
       return { ok: false, error: msg };
     } finally {
       setAuthLoading(false);
     }
   };
+
+  const loginWithGoogle = async (options?: {
+    expectedUsername?: string;
+    loginHint?: string;
+    keepCurrentSessionOnFail?: boolean;
+  }) => {
+    const keepCurrent = Boolean(options?.keepCurrentSessionOnFail);
+    if (!keepCurrent) {
+      setAuthError(null);
+      setSessionExpiredNotice(null);
+    }
+    setAuthLoading(true);
+    try {
+      const provider = createGoogleProvider({
+        forceSelectAccount: true,
+        loginHint: options?.loginHint,
+      });
+      const result = await signInWithPopup(auth, provider);
+      const user = result.user;
+      if (!user.emailVerified || !user.email) {
+        if (!keepCurrent) await signOut(auth).catch(() => {});
+        const msg = 'Email akun Google Anda belum terverifikasi.';
+        if (!keepCurrent) setAuthError(msg);
+        return { ok: false, error: msg };
+      }
+      const idToken = await user.getIdToken(true);
+
+      const resp = await fetch('/api/auth/google-login', {
+        method: 'POST',
+        headers: JSON_HEADERS,
+        credentials: 'include',
+        body: JSON.stringify({ idToken }),
+      });
+      const data = (await resp.json()) as {
+        authenticated?: boolean;
+        restoredFromCloud?: boolean;
+        user?: AppSessionUser;
+        pendingCount?: number;
+        error?: string;
+        code?: string;
+      };
+      if (!resp.ok || !data.authenticated || !data.user) {
+        if (!keepCurrent) await signOut(auth).catch(() => {});
+        const msg = data.error || 'Gagal masuk dengan akun Google.';
+        if (!keepCurrent) setAuthError(msg);
+        return { ok: false, error: msg, code: data.code };
+      }
+      if (
+        options?.expectedUsername &&
+        data.user.username.toLowerCase() !== options.expectedUsername.toLowerCase()
+      ) {
+        const msg = `Akun Google yang dipilih terhubung ke @${data.user.username}, bukan @${options.expectedUsername}. Silakan pilih akun Google yang sesuai.`;
+        if (!keepCurrent) setAuthError(msg);
+        return { ok: false, error: msg, code: 'SWITCH_USER_MISMATCH' };
+      }
+      await provisionFirebaseProfile(user);
+      const now = Date.now();
+      setStoredLastActive(now);
+      lastHeartbeatRef.current = now;
+      setAuthError(null);
+      setSessionExpiredNotice(null);
+      setSessionUser(data.user);
+      setPendingCount(data.pendingCount || 0);
+      setGoogleAutoLinkStatus('linked');
+      setGoogleAutoLinkMessage(null);
+      return { ok: true, user: data.user, restoredFromCloud: Boolean(data.restoredFromCloud) };
+    } catch (err) {
+      const parsed = formatGoogleAuthError(err);
+      const loginMsg =
+        parsed.status === 'cancelled'
+          ? 'Login dengan akun Google dibatalkan.'
+          : parsed.status === 'blocked'
+            ? 'Browser memblokir jendela Google. Izinkan pop-up lalu klik kembali "Masuk dengan Akun Google".'
+            : parsed.message;
+      if (!keepCurrent) setAuthError(loginMsg);
+      return { ok: false, error: loginMsg };
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const syncAccountToCloud = useCallback(
+    async (
+      account: AppSessionUser,
+      options?: { syncAvatar?: boolean; avatarOverride?: string | null }
+    ) => {
+      if (!auth.currentUser?.emailVerified) return;
+      await syncCloudAccountToFirestore(account, options);
+    },
+    []
+  );
+
+  const deleteAccountFromCloud = useCallback(async (accountId: string) => {
+    if (!auth.currentUser?.emailVerified) return;
+    await deleteCloudAccountFromFirestore(accountId);
+  }, []);
+
+  const reconcileAccountsFromCloud = useCallback(async () => {
+    if (!auth.currentUser?.emailVerified) {
+      return {
+        ok: false,
+        restoredCount: 0,
+        updatedCount: 0,
+        pushedCount: 0,
+        error: 'Hubungkan akun Google terlebih dahulu.',
+      };
+    }
+    try {
+      await provisionFirebaseProfile(auth.currentUser);
+      const idToken = await auth.currentUser.getIdToken(true);
+      const resp = await fetch('/api/accounts/reconcile-from-cloud', {
+        method: 'POST',
+        headers: JSON_HEADERS,
+        credentials: 'include',
+        body: JSON.stringify({ idToken }),
+      });
+      const data = (await resp.json()) as {
+        ok?: boolean;
+        restoredCount?: number;
+        updatedCount?: number;
+        accounts?: AppSessionUser[];
+        pendingCount?: number;
+        error?: string;
+      };
+      if (!resp.ok || !data.ok) {
+        return {
+          ok: false,
+          restoredCount: 0,
+          updatedCount: 0,
+          pushedCount: 0,
+          error: data.error || 'Gagal menyinkronkan akun dari cloud.',
+        };
+      }
+      if (typeof data.pendingCount === 'number') {
+        setPendingCount(data.pendingCount);
+      }
+      const list = Array.isArray(data.accounts) ? data.accounts : [];
+      let pushedCount = 0;
+      const myUid = auth.currentUser.uid;
+      for (const acc of list) {
+        await syncCloudAccountToFirestore(acc, {
+          syncAvatar: Boolean(acc.avatarUrl),
+        });
+        // Ensure approved Direktur Google accounts also get permanent Admin record in Firestore Rules
+        if (
+          acc.role === 'direktur' &&
+          acc.status === 'approved' &&
+          acc.googleUid &&
+          acc.googleUid !== myUid
+        ) {
+          try {
+            await updateUserRoleByAdmin(acc.googleUid, 'admin', myUid);
+          } catch {
+            // Non-fatal if caller is not yet an admin in rules
+          }
+        }
+        pushedCount += 1;
+      }
+      setCloudSyncVersion((v) => v + 1);
+      return {
+        ok: true,
+        restoredCount: data.restoredCount || 0,
+        updatedCount: data.updatedCount || 0,
+        pushedCount,
+      };
+    } catch {
+      return {
+        ok: false,
+        restoredCount: 0,
+        updatedCount: 0,
+        pushedCount: 0,
+        error: 'Gagal terhubung ke server saat sinkronisasi akun cloud.',
+      };
+    }
+  }, [provisionFirebaseProfile]);
 
   const verifyGoogleForRegister = async () => {
     setAuthError(null);
@@ -620,7 +899,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return { ok: false, error: msg };
       }
       const idToken = await user.getIdToken(true);
-      await provisionFirebaseProfile(user);
 
       // Check if this Google account was already registered
       const statusResp = await fetch('/api/accounts/status', {
@@ -633,6 +911,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         registered?: boolean;
         account?: AppSessionUser | null;
       };
+      if (statusData.account?.status === 'approved') {
+        await provisionFirebaseProfile(user);
+      }
 
       return {
         ok: true,
@@ -705,6 +986,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setAuthError(msg);
         return { ok: false, account: data.account, error: msg };
       }
+      if (data.account && auth.currentUser?.emailVerified) {
+        void syncCloudAccountToFirestore(data.account, { syncAvatar: false });
+      }
       return {
         ok: true,
         account: data.account,
@@ -721,42 +1005,165 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   };
 
-  const linkGoogleForSync = useCallback(
-    async (options?: { loginHint?: string; autoAttempt?: boolean }): Promise<boolean> => {
-      if (linkingInFlightRef.current) return false;
+  const syncAllCloud = useCallback(
+    async (options?: {
+      forceSelectAccount?: boolean;
+      loginHint?: string;
+      autoAttempt?: boolean;
+      linkServerEmail?: boolean;
+      reconcileAccounts?: boolean;
+    }) => {
+      if (linkingInFlightRef.current) {
+        return { ok: false, error: 'Sinkronisasi Google sedang berlangsung.' };
+      }
       linkingInFlightRef.current = true;
+      setCloudSyncBusy(true);
       setAuthError(null);
       setGoogleAutoLinkStatus('linking');
       setGoogleAutoLinkMessage(
         options?.autoAttempt
           ? 'Menghubungkan akun Google secara otomatis untuk sinkronisasi cloud...'
-          : 'Menghubungkan akun Google...'
+          : 'Menghubungkan & menyinkronkan akun Google ke Cloud Firestore...'
       );
+
       try {
-        const provider = createGoogleProvider({
-          loginHint: options?.loginHint,
-          forceSelectAccount: !options?.autoAttempt,
-        });
-        const result = await signInWithPopup(auth, provider);
-        if (result.user.emailVerified) {
-          await provisionFirebaseProfile(result.user);
-          setGoogleAutoLinkStatus('linked');
-          setGoogleAutoLinkMessage(null);
-          return true;
+        let user: User | null = auth.currentUser;
+        const needPopup = Boolean(options?.forceSelectAccount) || !user || !user.emailVerified;
+        if (needPopup) {
+          const provider = createGoogleProvider({
+            loginHint: options?.loginHint ?? sessionUserRef.current?.googleEmail,
+            forceSelectAccount: options?.forceSelectAccount !== false && !options?.autoAttempt,
+          });
+          const result = await signInWithPopup(auth, provider);
+          user = result.user;
         }
-        setGoogleAutoLinkStatus('error');
-        setGoogleAutoLinkMessage('Email akun Google belum terverifikasi.');
-        return false;
+        if (!user || !user.emailVerified) {
+          setGoogleAutoLinkStatus('error');
+          setGoogleAutoLinkMessage('Email akun Google belum terverifikasi.');
+          return { ok: false, error: 'Email akun Google belum terverifikasi.' };
+        }
+
+        // 1. Provision Firestore /users/{uid}, /users/{uid}/private/info, and /admins/{uid} (for bootstrap admins)
+        await provisionFirebaseProfile(user);
+        setFirebaseUser(user);
+        setGoogleAutoLinkStatus('linked');
+        setGoogleAutoLinkMessage(null);
+
+        const activeSession = sessionUserRef.current;
+        let currentAccount = activeSession;
+        let gmailLinked = Boolean(activeSession?.googleEmail);
+        let gmailMessage: string | undefined;
+
+        // 2. Link Gmail on the app account profile in the same click (so Settings & Kelola Akun stay 100% synced)
+        const shouldLinkEmail =
+          options?.linkServerEmail !== false &&
+          Boolean(activeSession) &&
+          (options?.forceSelectAccount || !activeSession?.googleEmail);
+
+        if (shouldLinkEmail && activeSession) {
+          try {
+            const idToken = await user.getIdToken(true);
+            const resp = await fetch('/api/auth/email/link-google', {
+              method: 'POST',
+              headers: JSON_HEADERS,
+              credentials: 'include',
+              body: JSON.stringify({ idToken }),
+            });
+            const data = (await resp.json()) as {
+              ok?: boolean;
+              user?: AppSessionUser;
+              error?: string;
+            };
+            if (resp.ok && data.user) {
+              currentAccount = data.user;
+              setSessionUser(data.user);
+              gmailLinked = true;
+            } else if (resp.status === 409) {
+              gmailMessage =
+                data.error || 'Akun Google ini sudah terhubung dengan akun pengguna lain.';
+            }
+          } catch {
+            // Non-fatal: keep Firestore cloud sync connected even if email link failed
+          }
+        }
+
+        // 3. Push the signed-in account snapshot into Cloud Firestore
+        if (currentAccount) {
+          await syncCloudAccountToFirestore(currentAccount, {
+            syncAvatar: Boolean(currentAccount.avatarUrl),
+          });
+        }
+
+        // 4. For Direktur / Admin, reconcile ALL accounts & avatars with Cloud Firestore
+        const isMgr =
+          currentAccount?.role === 'direktur' || currentAccount?.role === 'admin';
+        let reconciled:
+          | { restoredCount: number; updatedCount: number; pushedCount: number }
+          | undefined;
+        let reconcileErr: string | undefined;
+
+        if (options?.reconcileAccounts !== false && isMgr) {
+          const rec = await reconcileAccountsFromCloud();
+          if (rec.ok) {
+            reconciled = {
+              restoredCount: rec.restoredCount,
+              updatedCount: rec.updatedCount,
+              pushedCount: rec.pushedCount,
+            };
+          } else {
+            reconcileErr = rec.error;
+          }
+        } else {
+          setCloudSyncVersion((v) => v + 1);
+        }
+
+        void refreshAvatars();
+        if (isMgr) {
+          void refreshPendingCount();
+        }
+
+        if (reconcileErr && options?.reconcileAccounts === true) {
+          return {
+            ok: false,
+            email: user.email || undefined,
+            gmailLinked,
+            gmailMessage,
+            error: reconcileErr,
+          };
+        }
+
+        return {
+          ok: true,
+          email: user.email || undefined,
+          gmailLinked,
+          gmailMessage,
+          reconciled,
+        };
       } catch (err) {
         const parsed = formatGoogleAuthError(err);
         setGoogleAutoLinkStatus(parsed.status);
         setGoogleAutoLinkMessage(parsed.message);
-        return false;
+        return { ok: false, error: parsed.message };
       } finally {
         linkingInFlightRef.current = false;
+        setCloudSyncBusy(false);
       }
     },
-    [provisionFirebaseProfile]
+    [provisionFirebaseProfile, reconcileAccountsFromCloud]
+  );
+
+  const linkGoogleForSync = useCallback(
+    async (options?: { loginHint?: string; autoAttempt?: boolean }): Promise<boolean> => {
+      const res = await syncAllCloud({
+        loginHint: options?.loginHint,
+        autoAttempt: options?.autoAttempt,
+        forceSelectAccount: !options?.autoAttempt && !auth.currentUser?.emailVerified,
+        linkServerEmail: true,
+        reconcileAccounts: false,
+      });
+      return res.ok;
+    },
+    [syncAllCloud]
   );
 
   const syncFirestoreUserActive = async (googleUid: string, isActive: boolean) => {
@@ -766,6 +1173,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         isActive,
         updatedAt: serverTimestamp(),
       });
+    } catch {
+      // Non-fatal if current Google account isn't Firestore admin
+    }
+  };
+
+  const syncFirestoreUserRole = async (googleUid: string, targetRole: 'admin' | 'karyawan') => {
+    if (!auth.currentUser || !googleUid || googleUid === auth.currentUser.uid) return;
+    try {
+      await updateUserRoleByAdmin(googleUid, targetRole, auth.currentUser.uid);
     } catch {
       // Non-fatal if current Google account isn't Firestore admin
     }
@@ -789,7 +1205,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }>;
       };
       if (data.ok && Array.isArray(data.avatars)) {
-        setAvatarEntries(data.avatars);
+        let merged = data.avatars;
+        if (auth.currentUser?.emailVerified) {
+          const cloudAvatars = await fetchAllCloudAvatarsFromFirestore();
+          if (cloudAvatars.length > 0) {
+            const byId = new Map(cloudAvatars.map((c) => [c.id, c.avatarUrl]));
+            merged = data.avatars.map((a) => ({
+              ...a,
+              avatarUrl: a.avatarUrl || byId.get(a.id),
+            }));
+          }
+        }
+        setAvatarEntries(merged);
       }
     } catch {
       // Non-fatal
@@ -847,6 +1274,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return { ok: false, error: data.error || 'Gagal menyimpan foto profil.' };
       }
       setSessionUser(data.user);
+      if (auth.currentUser?.emailVerified) {
+        void syncCloudAccountToFirestore(data.user, {
+          syncAvatar: true,
+          avatarOverride: avatarDataUrl ?? null,
+        });
+      }
       void refreshAvatars();
       return { ok: true };
     } catch {
@@ -876,6 +1309,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
       if (data.user) {
         setSessionUser(data.user);
+        if (auth.currentUser?.emailVerified) {
+          void syncCloudAccountToFirestore(data.user);
+        }
       }
       return { ok: true, alreadyAllowed: data.alreadyAllowed };
     } catch {
@@ -903,6 +1339,68 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
       if (data.user) {
         setSessionUser(data.user);
+        if (auth.currentUser?.emailVerified) {
+          void syncCloudAccountToFirestore(data.user);
+        }
+      }
+      return { ok: true };
+    } catch {
+      return { ok: false, error: 'Tidak dapat terhubung ke server.' };
+    }
+  };
+
+  const requestFullAccess = async (
+    reason?: string
+  ): Promise<{ ok: boolean; error?: string; alreadyAllowed?: boolean }> => {
+    try {
+      const resp = await fetch('/api/full-access-requests', {
+        method: 'POST',
+        headers: JSON_HEADERS,
+        credentials: 'include',
+        body: JSON.stringify({ reason: (reason || '').trim() }),
+      });
+      const data = (await resp.json()) as {
+        ok?: boolean;
+        alreadyAllowed?: boolean;
+        user?: AppSessionUser;
+        error?: string;
+      };
+      if (!resp.ok) {
+        return { ok: false, error: data.error || 'Gagal mengajukan akses penuh.' };
+      }
+      if (data.user) {
+        setSessionUser(data.user);
+        if (auth.currentUser?.emailVerified) {
+          void syncCloudAccountToFirestore(data.user);
+        }
+      }
+      return { ok: true, alreadyAllowed: data.alreadyAllowed };
+    } catch {
+      return { ok: false, error: 'Tidak dapat terhubung ke server.' };
+    }
+  };
+
+  const cancelFullAccessRequest = async (): Promise<{ ok: boolean; error?: string }> => {
+    try {
+      const resp = await fetch('/api/full-access-requests/cancel', {
+        method: 'POST',
+        headers: JSON_HEADERS,
+        credentials: 'include',
+        body: JSON.stringify({}),
+      });
+      const data = (await resp.json()) as {
+        ok?: boolean;
+        user?: AppSessionUser;
+        error?: string;
+      };
+      if (!resp.ok) {
+        return { ok: false, error: data.error || 'Gagal membatalkan pengajuan.' };
+      }
+      if (data.user) {
+        setSessionUser(data.user);
+        if (auth.currentUser?.emailVerified) {
+          void syncCloudAccountToFirestore(data.user);
+        }
       }
       return { ok: true };
     } catch {
@@ -956,6 +1454,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return { ok: false, error: data.error || 'Gagal menyimpan perubahan profil.' };
       }
       setSessionUser(data.user);
+      if (auth.currentUser?.emailVerified) {
+        void syncCloudAccountToFirestore(data.user, { syncAvatar: Boolean(data.user.avatarUrl) });
+      }
       void refreshAvatars();
       return { ok: true };
     } catch {
@@ -979,6 +1480,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return { ok: false, error: data.error || 'Gagal mengubah username.' };
       }
       setSessionUser(data.user);
+      if (auth.currentUser?.emailVerified) {
+        void syncCloudAccountToFirestore(data.user);
+      }
       void refreshAvatars();
       return { ok: true };
     } catch {
@@ -986,27 +1490,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   };
 
-  const linkGoogleAccountForVerification = async (): Promise<{ ok: boolean; error?: string }> => {
-    try {
-      const cred = await signInWithPopup(auth, googleProvider);
-      const idToken = await cred.user.getIdToken(true);
-      const resp = await fetch('/api/auth/email/link-google', {
-        method: 'POST',
-        headers: JSON_HEADERS,
-        credentials: 'include',
-        body: JSON.stringify({ idToken }),
-      });
-      const data = (await resp.json()) as { ok?: boolean; user?: AppSessionUser; error?: string };
-      if (!resp.ok || !data.user) {
-        return { ok: false, error: data.error || 'Gagal menghubungkan akun Gmail.' };
-      }
-      setSessionUser(data.user);
-      void refreshAvatars();
-      return { ok: true };
-    } catch (err) {
-      const f = formatGoogleAuthError(err);
-      return { ok: false, error: f.message };
+  const linkGoogleAccountForVerification = async (options?: {
+    forceSelectAccount?: boolean;
+  }): Promise<{ ok: boolean; error?: string }> => {
+    const res = await syncAllCloud({
+      forceSelectAccount: options?.forceSelectAccount ?? false,
+      linkServerEmail: true,
+      reconcileAccounts: false,
+    });
+    if (!res.ok) {
+      return { ok: false, error: res.error || 'Gagal menghubungkan akun Google.' };
     }
+    if (!res.gmailLinked && res.gmailMessage) {
+      return { ok: false, error: res.gmailMessage };
+    }
+    return { ok: true };
   };
 
   const sendPasswordChangeOtp = async (): Promise<{
@@ -1056,6 +1554,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const cred = await signInWithPopup(auth, provider);
         googleIdToken = await cred.user.getIdToken(true);
       }
+      const firebaseIdToken =
+        !googleIdToken && auth.currentUser?.emailVerified
+          ? await auth.currentUser.getIdToken().catch(() => undefined)
+          : undefined;
       const resp = await fetch('/api/auth/password/change', {
         method: 'POST',
         headers: JSON_HEADERS,
@@ -1065,6 +1567,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           currentPassword: params.currentPassword,
           otpCode: params.otpCode,
           googleIdToken,
+          firebaseIdToken,
         }),
       });
       const data = (await resp.json()) as { ok?: boolean; message?: string; error?: string };
@@ -1072,6 +1575,64 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return { ok: false, error: data.error || 'Gagal mengganti password.' };
       }
       return { ok: true, message: data.message || 'Password berhasil diperbarui.' };
+    } catch (err) {
+      if (params.useGooglePopup) {
+        return { ok: false, error: formatGoogleAuthError(err).message };
+      }
+      return { ok: false, error: 'Tidak dapat terhubung ke server.' };
+    }
+  };
+
+  const deleteOwnAccount = async (params: {
+    currentPassword?: string;
+    useGooglePopup?: boolean;
+  }): Promise<{ ok: boolean; message?: string; error?: string; code?: string }> => {
+    try {
+      let googleIdToken: string | undefined;
+      if (params.useGooglePopup) {
+        const provider = sessionUser?.googleEmail
+          ? createGoogleProvider({ loginHint: sessionUser.googleEmail })
+          : googleProvider;
+        const cred = await signInWithPopup(auth, provider);
+        googleIdToken = await cred.user.getIdToken(true);
+      }
+      const firebaseIdToken =
+        !googleIdToken && auth.currentUser?.emailVerified
+          ? await auth.currentUser.getIdToken().catch(() => undefined)
+          : undefined;
+      const resp = await fetch('/api/auth/account/delete', {
+        method: 'POST',
+        headers: JSON_HEADERS,
+        credentials: 'include',
+        body: JSON.stringify({
+          currentPassword: params.currentPassword,
+          googleIdToken,
+          firebaseIdToken,
+        }),
+      });
+      const data = (await resp.json()) as {
+        ok?: boolean;
+        message?: string;
+        error?: string;
+        code?: string;
+      };
+      if (!resp.ok) {
+        return {
+          ok: false,
+          code: data.code,
+          error: data.error || 'Gagal menghapus akun.',
+        };
+      }
+      if (sessionUser?.username) {
+        forgetRememberedAccount(sessionUser.username);
+      }
+      setSessionUser(null);
+      setPendingCount(0);
+      clearStoredLastActive();
+      setGoogleAutoLinkStatus('idle');
+      setGoogleAutoLinkMessage(null);
+      await signOut(auth).catch(() => {});
+      return { ok: true, message: data.message || 'Akun berhasil dihapus.' };
     } catch (err) {
       if (params.useGooglePopup) {
         return { ok: false, error: formatGoogleAuthError(err).message };
@@ -1158,9 +1719,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         firebaseUser,
         firebaseReady,
         firebaseLinked,
+        cloudSyncVersion,
+        cloudSyncBusy,
         googleAutoLinkStatus,
         googleAutoLinkMessage,
         loginWithCredentials,
+        loginWithGoogle,
+        reconcileAccountsFromCloud,
+        syncAllCloud,
+        syncAccountToCloud,
+        deleteAccountFromCloud,
         verifyGoogleForRegister,
         checkRegistrationStatus,
         registerWithGoogle,
@@ -1170,7 +1738,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         canAccessRoute,
         requestMenuAccess,
         cancelMenuRequest,
+        requestFullAccess,
+        cancelFullAccessRequest,
         syncFirestoreUserActive,
+        syncFirestoreUserRole,
         updateProfileAvatar,
         resolveUserAvatar,
         refreshAvatars,
@@ -1180,6 +1751,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         linkGoogleAccountForVerification,
         sendPasswordChangeOtp,
         changePassword,
+        deleteOwnAccount,
         requestPasswordResetOtp,
         confirmPasswordResetOtp,
         resetPasswordWithGoogle,

@@ -7,6 +7,7 @@ import {
   getMenuMascotPlacement,
 } from '../lib/mascotAssets';
 import { TikiMascotSvg } from './TikiMascotSvg';
+import { MarqueeText } from './MarqueeText';
 
 function Sparkle({
   cx,
@@ -638,10 +639,12 @@ export function HolidayLoginBadge({
         <p className={`text-[10px] font-extrabold uppercase tracking-wider ${theme.titleClass}`}>
           {theme.badgeText}
         </p>
-        <p className={`text-xs sm:text-[13.5px] font-extrabold text-white truncate ${titleFontClass}`}>
-          {headline}
+        <p className={`text-xs sm:text-[13.5px] font-extrabold text-white ${titleFontClass}`}>
+          <MarqueeText>{headline}</MarqueeText>
         </p>
-        <p className={`text-[10.5px] leading-snug line-clamp-1 ${theme.subtitleClass}`}>{sub}</p>
+        <p className={`text-[10.5px] leading-snug ${theme.subtitleClass}`}>
+          <MarqueeText>{sub}</MarqueeText>
+        </p>
       </div>
       <div className="relative z-10 shrink-0">
         <TikiMascotSvg route="dashboard" theme={theme} slot="login" size="md" className="tiki-mascot-bob" />

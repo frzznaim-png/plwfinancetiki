@@ -4,6 +4,7 @@ import { getHolidayTitleFontClass, getThemeOrnaments } from '../lib/mascotAssets
 import { TikiMascotSvg } from './TikiMascotSvg';
 import { TikiLogo } from './TikiLogo';
 import { WeatherAmbientOverlay } from './WeatherAmbientOverlay';
+import { MarqueeText } from './MarqueeText';
 
 /**
  * Full-viewport ambient themed canvas behind the main workspace (center & side edges).
@@ -158,8 +159,8 @@ export function ThemeBottomShowcase({
               <p className={`text-xs sm:text-sm font-extrabold tracking-tight ${titleFontClass} ${theme.titleClass}`}>
                 #PaketmuDuniaku
               </p>
-              <p className={`text-[11px] font-medium truncate ${theme.subtitleClass}`}>
-                TIKI Lebih Mudah Kirim Paket · {theme.badgeText}
+              <p className={`text-[11px] font-medium ${theme.subtitleClass}`}>
+                <MarqueeText>TIKI Lebih Mudah Kirim Paket · {theme.badgeText}</MarqueeText>
               </p>
             </div>
           </div>
@@ -262,7 +263,7 @@ export function ThemeBottomShowcase({
           style={{ background: theme.accentGradientStyle }}
           aria-hidden="true"
         />
-        <span>© {new Date().getFullYear()} by Fariz Naim · PT. TIKI IRHANA BERKAH · Cabang Utama Kota Palu</span>
+        <span>© {new Date().getFullYear()} by Fariz Naim · PT. TIKI IRHANA BERKAH · Agen Utama Kota Palu</span>
       </footer>
     </div>
   );

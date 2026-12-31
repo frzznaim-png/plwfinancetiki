@@ -39,6 +39,14 @@ interface MenuAccessRequest {
   decidedBy?: string;
 }
 
+interface FullAccessRequest {
+  status: 'pending' | 'approved' | 'rejected';
+  requestedAt: string;
+  reason?: string;
+  decidedAt?: string;
+  decidedBy?: string;
+}
+
 interface FinanceStore {
   transactions: Record<string, Record<string, unknown>>;
   corporateCompanies: Record<string, Record<string, unknown>>;
@@ -78,6 +86,7 @@ interface AccountRecord {
   isBuiltIn?: boolean;
   allowedMenus?: LockableMenuRoute[];
   menuRequests?: MenuAccessRequest[];
+  fullAccessRequest?: FullAccessRequest;
   preferences?: AccountPreferences;
 }
 
@@ -110,6 +119,7 @@ interface PublicAccount {
   isBuiltIn?: boolean;
   allowedMenus?: LockableMenuRoute[];
   menuRequests?: MenuAccessRequest[];
+  fullAccessRequest?: FullAccessRequest;
   preferences?: AccountPreferences;
 }
 
@@ -117,12 +127,22 @@ interface PublicAccount {
 const BUILT_IN_DIREKTUR_HASH =
   '2d07a96014ce8dbfe2aad851818d73ee:33fa6fd9a5d767c507d3abb4b8737edb6f86d4b8cfeb5fa7cc9b4fa4b27bbc5412f94cac7e19bf564e49e6b75d111a53765d9229e13ad891c34f50f5b90fd445';
 const BUILT_IN_NAIM_HASH =
-  'dded5c9052cc8a71b7b2a09423fa0820:1994c5b1f035336be30119f59d87d2a98f8d2a84a6a15d52564c695c6ed4d58ef240a1efb1c3648f099a0f845db544709d121bea3f97eb1401611466bc4018a4';
+  'bcc090c8966bead80d6901ef5901877f:b8775a09299cd7b687bea8271d9d185eaba9487c4bc186ce554397018d14013c86bbeb00827e1f2ab308453c7d449ca63eaf0b25bf7f34c6de0cbe7e8c341a32';
 
 let firebaseApiKey = '';
+let firebaseProjectId = '';
+let firebaseDatabaseId = '(default)';
 try {
-  const cfg = JSON.parse(fs.readFileSync(FIREBASE_CONFIG_FILE, 'utf-8')) as { apiKey?: string };
+  const cfg = JSON.parse(fs.readFileSync(FIREBASE_CONFIG_FILE, 'utf-8')) as {
+    apiKey?: string;
+    projectId?: string;
+    firestoreDatabaseId?: string;
+  };
   firebaseApiKey = String(cfg.apiKey || '');
+  firebaseProjectId = String(cfg.projectId || '');
+  if (typeof cfg.firestoreDatabaseId === 'string' && cfg.firestoreDatabaseId.trim()) {
+    firebaseDatabaseId = cfg.firestoreDatabaseId.trim();
+  }
 } catch {
   console.warn('[auth] Could not read firebase-applet-config.json');
 }
@@ -189,7 +209,7 @@ function getBuiltInAccounts(): AccountRecord[] {
       role: 'direktur',
       status: 'approved',
       passwordHash: direkturEnvPw ? hashPassword(direkturEnvPw) : BUILT_IN_DIREKTUR_HASH,
-      branch: 'Cabang Utama Kota Palu',
+      branch: 'Agen Utama Kota Palu',
       department: 'Direksi',
       createdAt: ts,
       updatedAt: ts,
@@ -204,7 +224,7 @@ function getBuiltInAccounts(): AccountRecord[] {
       role: 'admin',
       status: 'approved',
       passwordHash: naimEnvPw ? hashPassword(naimEnvPw) : BUILT_IN_NAIM_HASH,
-      branch: 'Cabang Utama Kota Palu',
+      branch: 'Agen Utama Kota Palu',
       department: 'Manajemen Keuangan',
       createdAt: ts,
       updatedAt: ts,
@@ -285,7 +305,11 @@ function toPublicAccount(acc: AccountRecord): PublicAccount {
     googleEmail: acc.googleEmail,
     googleAvatarUrl: acc.googleAvatarUrl,
     avatarUrl: acc.avatarUrl,
-    branch: acc.branch,
+    branch:
+      typeof acc.branch === 'string' &&
+      acc.branch.trim().toLowerCase() === 'cabang utama kota palu'
+        ? 'Agen Utama Kota Palu'
+        : acc.branch,
     department: acc.department,
     createdAt: acc.createdAt,
     updatedAt: acc.updatedAt,
@@ -295,6 +319,10 @@ function toPublicAccount(acc: AccountRecord): PublicAccount {
     isBuiltIn: acc.isBuiltIn,
     allowedMenus: Array.isArray(acc.allowedMenus) ? acc.allowedMenus : [],
     menuRequests: Array.isArray(acc.menuRequests) ? acc.menuRequests : [],
+    fullAccessRequest:
+      acc.fullAccessRequest && typeof acc.fullAccessRequest === 'object'
+        ? acc.fullAccessRequest
+        : undefined,
     preferences: acc.preferences && typeof acc.preferences === 'object' ? acc.preferences : undefined,
   };
 }
@@ -314,8 +342,18 @@ function countPendingMenuRequests(): number {
   return count;
 }
 
+function countPendingFullAccessRequests(): number {
+  return accounts.filter(
+    (a) =>
+      !a.isBuiltIn &&
+      a.status === 'approved' &&
+      a.role === 'karyawan' &&
+      a.fullAccessRequest?.status === 'pending'
+  ).length;
+}
+
 function countPendingTotal(): number {
-  return countPendingAccounts() + countPendingMenuRequests();
+  return countPendingAccounts() + countPendingMenuRequests() + countPendingFullAccessRequests();
 }
 
 function isLockableMenu(val: unknown): val is LockableMenuRoute {
@@ -391,8 +429,8 @@ function isFutureDateBeyondTolerance(dateStr: string): boolean {
 
 const LEGACY_CORP_NOTE_START = '--- Pengiriman Corporate (Otomatis) ---';
 const LEGACY_CORP_NOTE_END = '--- Akhir Pengiriman Corporate ---';
-const CORP_NOTE_LINE_REGEX = /^Pengiriman Corporate\s+(Perusahaan\s+.+?)\s+Resi\s+(.+?)\s+(Rp\s+[\d.]+)$/;
-const COD_NOTE_LINE_REGEX = /^Pengiriman COD\s+(Penerima\s+.+?)\s+Resi\s+(.+?)\s+(Rp\s+[\d.]+)$/;
+const CORP_NOTE_LINE_REGEX = /^Pengiriman Corporate\s+(Perusahaan\s+.+?)\s+Resi\s+(.+?)\s+(?:sebesar\s+)?(Rp\s+[\d.]+)$/i;
+const COD_NOTE_LINE_REGEX = /^Pengiriman COD\s+((?:Tujuan|Penerima)\s+.+?)\s+Resi\s+(.+?)\s+(?:sebesar\s+)?(Rp\s+[\d.]+)$/i;
 
 function isServerCorporateShipmentTx(tx: Record<string, unknown>): boolean {
   const idLower = String(tx.id || '').toLowerCase();
@@ -432,12 +470,12 @@ function resolveCorporateCompanyLabel(tx: Record<string, unknown>): string {
 }
 
 function resolveCodRecipientLabel(tx: Record<string, unknown>): string {
-  const rawName = String(tx.recipient || tx.description || '').trim();
+  const rawName = String(tx.destination || tx.description || tx.recipient || '').trim();
   const cleaned = rawName
     .replace(/^pengiriman\s+cod\s*/i, '')
-    .replace(/^penerima\s+/i, '')
+    .replace(/^(?:tujuan|penerima)\s+/i, '')
     .trim();
-  return cleaned ? `Penerima ${cleaned}` : 'Penerima -';
+  return cleaned ? `Tujuan ${cleaned}` : 'Tujuan -';
 }
 
 function buildCorporateNoteLines(dateISO: string): string[] {
@@ -448,7 +486,7 @@ function buildCorporateNoteLines(dateISO: string): string[] {
     const companyPart = resolveCorporateCompanyLabel(tx);
     const resiPart = String(tx.resi || tx.referenceNo || '').trim() || '-';
     const amt = Math.max(0, Math.round(Number(tx.amount || 0)));
-    return `Pengiriman Corporate ${companyPart} Resi ${resiPart} Rp ${amt.toLocaleString('id-ID')}`;
+    return `Pengiriman Corporate ${companyPart} Resi ${resiPart} sebesar Rp ${amt.toLocaleString('id-ID')}`;
   });
 }
 
@@ -460,7 +498,7 @@ function buildCodNoteLines(dateISO: string): string[] {
     const recipientPart = resolveCodRecipientLabel(tx);
     const resiPart = String(tx.resi || tx.referenceNo || '').trim() || '-';
     const amt = Math.max(0, Math.round(Number(tx.amount || 0)));
-    return `Pengiriman COD ${recipientPart} Resi ${resiPart} Rp ${amt.toLocaleString('id-ID')}`;
+    return `Pengiriman COD ${recipientPart} Resi ${resiPart} sebesar Rp ${amt.toLocaleString('id-ID')}`;
   });
 }
 
@@ -781,6 +819,457 @@ async function verifyFirebaseIdToken(idToken: string): Promise<VerifiedGoogleUse
   } catch {
     return null;
   }
+}
+
+// ---------- Cloud Firestore REST Helpers (caller-scoped Bearer idToken, zero IAM required) ----------
+function firestoreBaseUrl(): string | null {
+  if (!firebaseProjectId || !firebaseDatabaseId) return null;
+  return `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodeURIComponent(firebaseDatabaseId)}/documents`;
+}
+
+function decodeFirestoreValue(val: unknown): unknown {
+  if (!val || typeof val !== 'object') return undefined;
+  const v = val as Record<string, unknown>;
+  if ('stringValue' in v) return String(v.stringValue ?? '');
+  if ('booleanValue' in v) return Boolean(v.booleanValue);
+  if ('integerValue' in v) return Number(v.integerValue);
+  if ('doubleValue' in v) return Number(v.doubleValue);
+  if ('timestampValue' in v) return String(v.timestampValue ?? '');
+  if ('nullValue' in v) return null;
+  if ('arrayValue' in v) {
+    const arr = (v.arrayValue as { values?: unknown[] } | undefined)?.values;
+    return Array.isArray(arr) ? arr.map((item) => decodeFirestoreValue(item)) : [];
+  }
+  if ('mapValue' in v) {
+    const fields = (v.mapValue as { fields?: Record<string, unknown> } | undefined)?.fields;
+    if (!fields || typeof fields !== 'object') return {};
+    const out: Record<string, unknown> = {};
+    for (const [k, fv] of Object.entries(fields)) {
+      out[k] = decodeFirestoreValue(fv);
+    }
+    return out;
+  }
+  return undefined;
+}
+
+function decodeFirestoreDoc(docObj: unknown): Record<string, unknown> | null {
+  if (!docObj || typeof docObj !== 'object') return null;
+  const fields = (docObj as { fields?: Record<string, unknown> }).fields;
+  if (!fields || typeof fields !== 'object') return null;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(fields)) {
+    const decoded = decodeFirestoreValue(v);
+    if (decoded !== undefined) out[k] = decoded;
+  }
+  return out;
+}
+
+function isSafeRasterAvatarDataUrl(raw: unknown): raw is string {
+  return (
+    typeof raw === 'string' &&
+    raw.length >= 24 &&
+    raw.length <= 400_000 &&
+    /^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/i.test(raw)
+  );
+}
+
+async function fetchFirestoreDocWithToken(
+  collectionName: string,
+  docId: string,
+  idToken: string
+): Promise<Record<string, unknown> | null> {
+  const base = firestoreBaseUrl();
+  if (!base || !idToken || !/^[a-zA-Z0-9_-]{1,128}$/.test(docId)) return null;
+  try {
+    const resp = await fetch(`${base}/${collectionName}/${encodeURIComponent(docId)}`, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${idToken}` },
+    });
+    if (!resp.ok) return null;
+    const json = await resp.json();
+    return decodeFirestoreDoc(json);
+  } catch {
+    return null;
+  }
+}
+
+async function queryFirestoreAccountsByGoogleUid(
+  googleUid: string,
+  idToken: string
+): Promise<Record<string, unknown>[]> {
+  const base = firestoreBaseUrl();
+  if (!base || !idToken || !googleUid) return [];
+  try {
+    const resp = await fetch(`${base}:runQuery`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${idToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        structuredQuery: {
+          from: [{ collectionId: 'appAccounts' }],
+          where: {
+            fieldFilter: {
+              field: { fieldPath: 'googleUid' },
+              op: 'EQUAL',
+              value: { stringValue: googleUid },
+            },
+          },
+          limit: 5,
+        },
+      }),
+    });
+    if (!resp.ok) return [];
+    const rows = (await resp.json()) as Array<{ document?: unknown }>;
+    if (!Array.isArray(rows)) return [];
+    return rows
+      .map((r) => decodeFirestoreDoc(r.document))
+      .filter((d): d is Record<string, unknown> => Boolean(d));
+  } catch {
+    return [];
+  }
+}
+
+async function listFirestoreCollectionWithToken(
+  collectionName: string,
+  idToken: string,
+  pageSize = 200
+): Promise<{ ok: boolean; status: number; docs: Record<string, unknown>[] }> {
+  const base = firestoreBaseUrl();
+  if (!base || !idToken) return { ok: false, status: 500, docs: [] };
+  try {
+    const resp = await fetch(`${base}/${collectionName}?pageSize=${Math.min(300, Math.max(1, pageSize))}`, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${idToken}` },
+    });
+    if (!resp.ok) return { ok: false, status: resp.status, docs: [] };
+    const json = (await resp.json()) as { documents?: unknown[] };
+    const rawDocs = Array.isArray(json.documents) ? json.documents : [];
+    const docs = rawDocs
+      .map((d) => decodeFirestoreDoc(d))
+      .filter((d): d is Record<string, unknown> => Boolean(d));
+    return { ok: true, status: 200, docs };
+  } catch {
+    return { ok: false, status: 502, docs: [] };
+  }
+}
+
+function isValidScryptHash(raw: unknown): raw is string {
+  return (
+    typeof raw === 'string' &&
+    raw.length === 161 &&
+    /^[0-9a-f]{32}:[0-9a-f]{128}$/.test(raw)
+  );
+}
+
+function isBuiltInAccountId(accountId: string): boolean {
+  return accountId === 'builtin_direktur' || accountId === 'builtin_naim';
+}
+
+async function upsertRegistrationAppAccountWithToken(
+  account: AccountRecord,
+  idToken: string
+): Promise<boolean> {
+  const base = firestoreBaseUrl();
+  if (!base || !idToken || !account.googleUid || isBuiltInAccountId(account.id)) return false;
+  const fields: Record<string, unknown> = {
+    id: { stringValue: account.id },
+    username: { stringValue: account.username },
+    displayName: { stringValue: account.displayName },
+    role: { stringValue: 'karyawan' },
+    status: { stringValue: 'pending' },
+    googleUid: { stringValue: account.googleUid },
+    hasCustomAvatar: { booleanValue: false },
+    branch: { stringValue: account.branch },
+    department: { stringValue: account.department },
+    createdAt: { stringValue: account.createdAt },
+    updatedAt: { stringValue: account.updatedAt },
+    isBuiltIn: { booleanValue: false },
+    allowedMenus: { arrayValue: {} },
+  };
+  if (account.googleEmail) {
+    fields.googleEmail = { stringValue: account.googleEmail };
+  }
+  if (account.googleAvatarUrl) {
+    fields.googleAvatarUrl = { stringValue: account.googleAvatarUrl };
+  }
+  try {
+    const resp = await fetch(`${base}:commit`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${idToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        writes: [
+          {
+            update: {
+              name: `projects/${firebaseProjectId}/databases/${firebaseDatabaseId}/documents/appAccounts/${account.id}`,
+              fields,
+            },
+            updateTransforms: [{ fieldPath: 'syncedAt', setToServerValue: 'REQUEST_TIME' }],
+          },
+        ],
+      }),
+    });
+    return resp.ok;
+  } catch {
+    return false;
+  }
+}
+
+async function upsertAccountCredentialWithToken(
+  account: AccountRecord,
+  idToken: string
+): Promise<boolean> {
+  const base = firestoreBaseUrl();
+  if (
+    !base ||
+    !idToken ||
+    account.isBuiltIn ||
+    isBuiltInAccountId(account.id) ||
+    !account.googleUid ||
+    !isValidScryptHash(account.passwordHash)
+  ) {
+    return false;
+  }
+  try {
+    const resp = await fetch(`${base}:commit`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${idToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        writes: [
+          {
+            update: {
+              name: `projects/${firebaseProjectId}/databases/${firebaseDatabaseId}/documents/accountCredentials/${account.id}`,
+              fields: {
+                id: { stringValue: account.id },
+                googleUid: { stringValue: account.googleUid },
+                passwordHash: { stringValue: account.passwordHash },
+              },
+            },
+            updateTransforms: [{ fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' }],
+          },
+        ],
+      }),
+    });
+    return resp.ok;
+  } catch {
+    return false;
+  }
+}
+
+async function fetchAccountCredentialWithToken(
+  accountId: string,
+  expectedGoogleUid: string,
+  idToken: string
+): Promise<{ passwordHash: string; updatedAtMs: number } | null> {
+  if (!accountId || !expectedGoogleUid || !idToken || isBuiltInAccountId(accountId)) return null;
+  const doc = await fetchFirestoreDocWithToken('accountCredentials', accountId, idToken);
+  if (!doc) return null;
+  if (doc.id !== accountId || doc.googleUid !== expectedGoogleUid) return null;
+  if (!isValidScryptHash(doc.passwordHash)) return null;
+  const updatedAtMs =
+    typeof doc.updatedAt === 'string' ? Date.parse(doc.updatedAt) || 0 : 0;
+  return { passwordHash: doc.passwordHash, updatedAtMs };
+}
+
+async function deleteFirestoreDocWithToken(
+  collectionName: string,
+  docId: string,
+  idToken: string
+): Promise<boolean> {
+  const base = firestoreBaseUrl();
+  if (!base || !idToken || !/^[a-zA-Z0-9_-]{1,128}$/.test(docId)) return false;
+  try {
+    const resp = await fetch(`${base}/${collectionName}/${encodeURIComponent(docId)}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${idToken}` },
+    });
+    return resp.ok || resp.status === 404;
+  } catch {
+    return false;
+  }
+}
+
+function sanitizeAllowedMenusFromCloud(raw: unknown): LockableMenuRoute[] {
+  if (!Array.isArray(raw)) return [];
+  const validSet = new Set<string>(LOCKABLE_MENUS);
+  return raw
+    .filter((item): item is string => typeof item === 'string' && validSet.has(item))
+    .slice(0, LOCKABLE_MENUS.length) as LockableMenuRoute[];
+}
+
+function sanitizeMenuRequestsFromCloud(raw: unknown): MenuAccessRequest[] {
+  if (!Array.isArray(raw)) return [];
+  const validSet = new Set<string>(LOCKABLE_MENUS);
+  const out: MenuAccessRequest[] = [];
+  for (const item of raw.slice(0, 20)) {
+    if (!item || typeof item !== 'object') continue;
+    const r = item as Record<string, unknown>;
+    if (typeof r.route !== 'string' || !validSet.has(r.route)) continue;
+    const status = r.status === 'approved' || r.status === 'rejected' ? r.status : 'pending';
+    out.push({
+      route: r.route as LockableMenuRoute,
+      status,
+      requestedAt: typeof r.requestedAt === 'string' ? r.requestedAt : nowIso(),
+      ...(typeof r.reason === 'string' ? { reason: r.reason.slice(0, 200) } : {}),
+      ...(typeof r.decidedAt === 'string' ? { decidedAt: r.decidedAt } : {}),
+      ...(typeof r.decidedBy === 'string' ? { decidedBy: r.decidedBy.slice(0, 100) } : {}),
+    });
+  }
+  return out;
+}
+
+function sanitizeFullAccessRequestFromCloud(raw: unknown): FullAccessRequest | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const f = raw as Record<string, unknown>;
+  const status = f.status === 'approved' || f.status === 'rejected' ? f.status : 'pending';
+  return {
+    status,
+    requestedAt: typeof f.requestedAt === 'string' ? f.requestedAt : nowIso(),
+    ...(typeof f.reason === 'string' ? { reason: f.reason.slice(0, 200) } : {}),
+    ...(typeof f.decidedAt === 'string' ? { decidedAt: f.decidedAt } : {}),
+    ...(typeof f.decidedBy === 'string' ? { decidedBy: f.decidedBy.slice(0, 100) } : {}),
+  };
+}
+
+function sanitizePreferencesFromCloud(raw: unknown): AccountPreferences | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const p = raw as Record<string, unknown>;
+  const prefs: AccountPreferences = {};
+  if (
+    p.defaultPaymentMethod === 'Transfer Bank' ||
+    p.defaultPaymentMethod === 'Tunai / Kas' ||
+    p.defaultPaymentMethod === 'QRIS' ||
+    p.defaultPaymentMethod === 'Giro / Cek' ||
+    p.defaultPaymentMethod === 'Tempo Korporat'
+  ) {
+    prefs.defaultPaymentMethod = p.defaultPaymentMethod;
+  }
+  if (typeof p.autoSyncCorporateNotes === 'boolean') {
+    prefs.autoSyncCorporateNotes = p.autoSyncCorporateNotes;
+  }
+  if (typeof p.weatherThemeEnabled === 'boolean') {
+    prefs.weatherThemeEnabled = p.weatherThemeEnabled;
+  }
+  return Object.keys(prefs).length > 0 ? prefs : undefined;
+}
+
+function sanitizeCloudAccountToRecord(
+  raw: Record<string, unknown>,
+  existing?: AccountRecord,
+  avatarDataUrl?: string
+): AccountRecord | null {
+  const rawId = typeof raw.id === 'string' ? raw.id.trim() : '';
+  if (!rawId || !/^[a-zA-Z0-9_-]{1,128}$/.test(rawId)) return null;
+
+  const isTargetBuiltIn =
+    existing?.isBuiltIn === true || rawId === 'builtin_direktur' || rawId === 'builtin_naim';
+
+  const rawUsername = typeof raw.username === 'string' ? raw.username.trim().toLowerCase() : '';
+  const validUsername = validateUsername(rawUsername);
+  const finalUsername = existing?.isBuiltIn
+    ? validUsername.ok
+      ? validUsername.value
+      : existing.username
+    : validUsername.ok
+      ? validUsername.value
+      : existing?.username || '';
+  if (!finalUsername) return null;
+
+  const displayName =
+    typeof raw.displayName === 'string' && raw.displayName.trim()
+      ? raw.displayName.trim().slice(0, 100)
+      : existing?.displayName || finalUsername;
+
+  const branch =
+    typeof raw.branch === 'string' && raw.branch.trim()
+      ? raw.branch.trim().slice(0, 80)
+      : existing?.branch || 'Agen Utama Kota Palu';
+
+  const department =
+    typeof raw.department === 'string' && raw.department.trim()
+      ? raw.department.trim().slice(0, 80)
+      : existing?.department || 'Operasional Cabang';
+
+  // Never allow cloud records to elevate a non-built-in account to 'direktur'
+  let role: Role = existing?.role || 'karyawan';
+  if (isTargetBuiltIn && existing) {
+    role = existing.role;
+  } else if (raw.role === 'admin' || raw.role === 'karyawan') {
+    role = raw.role;
+  }
+
+  let status: AccountStatus = existing?.status || 'pending';
+  if (isTargetBuiltIn) {
+    status = 'approved';
+  } else if (
+    raw.status === 'approved' ||
+    raw.status === 'rejected' ||
+    raw.status === 'revoked' ||
+    raw.status === 'pending'
+  ) {
+    status = raw.status;
+  }
+
+  const ts = nowIso();
+  const nextAvatar = isSafeRasterAvatarDataUrl(avatarDataUrl)
+    ? avatarDataUrl
+    : existing?.avatarUrl;
+
+  return {
+    id: existing?.id || rawId,
+    username: finalUsername,
+    displayName,
+    role,
+    status,
+    // Preserve working local passwordHash; for newly restored cloud-only accounts use random unusable hash
+    passwordHash: existing?.passwordHash || hashPassword(crypto.randomBytes(32).toString('hex')),
+    googleUid:
+      typeof raw.googleUid === 'string' && raw.googleUid.trim()
+        ? raw.googleUid.trim().slice(0, 128)
+        : existing?.googleUid,
+    googleEmail:
+      typeof raw.googleEmail === 'string' && raw.googleEmail.trim()
+        ? raw.googleEmail.trim().slice(0, 160)
+        : existing?.googleEmail,
+    googleAvatarUrl:
+      typeof raw.googleAvatarUrl === 'string' && raw.googleAvatarUrl.length <= 500
+        ? raw.googleAvatarUrl
+        : existing?.googleAvatarUrl,
+    avatarUrl: nextAvatar,
+    branch,
+    department,
+    createdAt:
+      existing?.createdAt ||
+      (typeof raw.createdAt === 'string' && raw.createdAt ? raw.createdAt.slice(0, 64) : ts),
+    updatedAt:
+      typeof raw.updatedAt === 'string' && raw.updatedAt ? raw.updatedAt.slice(0, 64) : ts,
+    approvedAt:
+      typeof raw.approvedAt === 'string' && raw.approvedAt
+        ? raw.approvedAt.slice(0, 64)
+        : existing?.approvedAt,
+    approvedBy:
+      typeof raw.approvedBy === 'string' && raw.approvedBy
+        ? raw.approvedBy.slice(0, 100)
+        : existing?.approvedBy,
+    rejectedReason:
+      typeof raw.rejectedReason === 'string' && raw.rejectedReason
+        ? raw.rejectedReason.slice(0, 240)
+        : existing?.rejectedReason,
+    isBuiltIn: isTargetBuiltIn || undefined,
+    allowedMenus: isTargetBuiltIn ? [] : sanitizeAllowedMenusFromCloud(raw.allowedMenus),
+    menuRequests: isTargetBuiltIn ? [] : sanitizeMenuRequestsFromCloud(raw.menuRequests),
+    fullAccessRequest: isTargetBuiltIn
+      ? undefined
+      : sanitizeFullAccessRequestFromCloud(raw.fullAccessRequest),
+    preferences: sanitizePreferencesFromCloud(raw.preferences) || existing?.preferences,
+  };
 }
 
 function validateUsername(raw: string): { ok: boolean; value: string; error?: string } {
@@ -1526,20 +2015,110 @@ app.get('/api/auth/session', (req, res) => {
   });
 });
 
-app.post('/api/auth/login', checkCsrf, (req, res) => {
-  const body = (req.body || {}) as { username?: unknown; password?: unknown };
+app.post('/api/auth/login', checkCsrf, async (req, res) => {
+  const body = (req.body || {}) as {
+    username?: unknown;
+    password?: unknown;
+    firebaseIdToken?: unknown;
+  };
   const username = typeof body.username === 'string' ? body.username.trim().toLowerCase() : '';
   const password = typeof body.password === 'string' ? body.password : '';
+  const firebaseIdToken =
+    typeof body.firebaseIdToken === 'string' ? body.firebaseIdToken.trim() : '';
 
   if (!username || !password) {
     res.status(400).json({ error: 'Username dan password wajib diisi.' });
     return;
   }
 
-  const account = accounts.find((a) => a.username === username);
-  if (!account || !verifyPassword(password, account.passwordHash)) {
+  let account = accounts.find((a) => a.username === username);
+  let verifiedGoogleUser: VerifiedGoogleUser | null = null;
+  if (firebaseIdToken) {
+    const gu = await verifyFirebaseIdToken(firebaseIdToken);
+    if (gu && gu.emailVerified) {
+      verifiedGoogleUser = gu;
+    }
+  }
+
+  // If account is missing locally (e.g., right after server restart/republish) and this browser holds a verified Google session, silently restore both profile and owner-only scrypt passwordHash
+  if (!account && verifiedGoogleUser) {
+    const { account: restored } = await findOrRestoreAccountByGoogle(
+      verifiedGoogleUser,
+      firebaseIdToken,
+      { includeBuiltIn: true }
+    );
+    if (restored) {
+      if (restored.username === username) {
+        account = restored;
+      } else {
+        res.status(401).json({
+          code: 'CLOUD_USERNAME_MISMATCH',
+          error: `Sesi Google di browser ini terhubung ke username "${restored.username}", bukan "${username}". Silakan periksa username atau klik "Masuk dengan Akun Google".`,
+        });
+        return;
+      }
+    }
+  }
+
+  if (!account && !verifiedGoogleUser) {
+    res.status(401).json({
+      code: 'CLOUD_AUTH_REQUIRED',
+      error:
+        'Username atau password salah. Jika server baru saja diperbarui dan akun Anda belum muncul di perangkat ini, klik "Masuk dengan Akun Google" satu kali untuk memulihkan akun beserta password Anda.',
+    });
+    return;
+  }
+
+  let passwordMatched = Boolean(account && verifyPassword(password, account.passwordHash));
+
+  // If local hash didn't match (e.g. account was restored earlier without credential vault or password was changed on another device), check owner-only cloud credential
+  if (
+    account &&
+    !passwordMatched &&
+    !account.isBuiltIn &&
+    verifiedGoogleUser &&
+    account.googleUid === verifiedGoogleUser.localId
+  ) {
+    const cloudCred = await fetchAccountCredentialWithToken(
+      account.id,
+      verifiedGoogleUser.localId,
+      firebaseIdToken
+    );
+    if (
+      cloudCred &&
+      cloudCred.passwordHash !== account.passwordHash &&
+      verifyPassword(password, cloudCred.passwordHash)
+    ) {
+      account.passwordHash = cloudCred.passwordHash;
+      saveAccounts();
+      passwordMatched = true;
+    }
+  }
+
+  if (!account || !passwordMatched) {
     res.status(401).json({ error: 'Username atau password salah. Silakan periksa kembali.' });
     return;
+  }
+
+  // Silently ensure existing non-built-in accounts registered before this update back up their scrypt hash to their owner-only cloud vault
+  if (
+    !account.isBuiltIn &&
+    verifiedGoogleUser &&
+    account.googleUid === verifiedGoogleUser.localId
+  ) {
+    const accSnapshot = account;
+    const uidSnapshot = verifiedGoogleUser.localId;
+    const tokenSnapshot = firebaseIdToken;
+    void (async () => {
+      const existingCred = await fetchAccountCredentialWithToken(
+        accSnapshot.id,
+        uidSnapshot,
+        tokenSnapshot
+      );
+      if (!existingCred) {
+        await upsertAccountCredentialWithToken(accSnapshot, tokenSnapshot);
+      }
+    })();
   }
 
   if (account.status === 'pending') {
@@ -1673,7 +2252,7 @@ async function sendOtpEmail(toEmail: string, displayName: string, code: string, 
   const text = [
     `Halo ${displayName},`,
     '',
-    `${heading} pada aplikasi TIKI FinanceHub — PT. TIKI IRHANA BERKAH (Cabang Utama Kota Palu).`,
+    `${heading} pada aplikasi TIKI FinanceHub — PT. TIKI IRHANA BERKAH (Agen Utama Kota Palu).`,
     `Kode verifikasi Anda: ${code}`,
     '',
     'Kode ini berlaku selama 10 menit dan hanya boleh digunakan satu kali.',
@@ -1879,6 +2458,7 @@ app.post('/api/auth/email/link-google', checkCsrf, async (req, res) => {
   active.account.updatedAt = nowIso();
   saveAccounts();
   broadcastAvatarUpdated(active.account);
+  broadcastAccountsUpdated('account', active.account.id);
   res.json({ ok: true, user: toPublicAccount(active.account) });
 });
 
@@ -1927,6 +2507,7 @@ app.post('/api/auth/password/change', checkCsrf, async (req, res) => {
     currentPassword?: unknown;
     otpCode?: unknown;
     googleIdToken?: unknown;
+    firebaseIdToken?: unknown;
   };
   const newPassword = typeof b.newPassword === 'string' ? b.newPassword : '';
   if (newPassword.length < 6 || newPassword.length > 100) {
@@ -1935,8 +2516,10 @@ app.post('/api/auth/password/change', checkCsrf, async (req, res) => {
   }
 
   let verified = false;
+  let verifiedOwnerToken = '';
   if (typeof b.googleIdToken === 'string' && b.googleIdToken.trim()) {
-    const gu = await verifyFirebaseIdToken(b.googleIdToken.trim());
+    const rawGoogleToken = b.googleIdToken.trim();
+    const gu = await verifyFirebaseIdToken(rawGoogleToken);
     if (!gu || !gu.emailVerified) {
       res.status(401).json({ error: 'Verifikasi akun Google gagal.' });
       return;
@@ -1949,6 +2532,7 @@ app.post('/api/auth/password/change', checkCsrf, async (req, res) => {
       return;
     }
     verified = true;
+    if (matchesUid) verifiedOwnerToken = rawGoogleToken;
   } else if (typeof b.otpCode === 'string' && b.otpCode.trim()) {
     const check = consumeOtp(active.account.id, 'change_password', b.otpCode.trim());
     if (!check.ok) {
@@ -1974,6 +2558,20 @@ app.post('/api/auth/password/change', checkCsrf, async (req, res) => {
   active.account.passwordHash = hashPassword(newPassword);
   active.account.updatedAt = nowIso();
   saveAccounts();
+
+  if (!active.account.isBuiltIn && active.account.googleUid) {
+    let tokenForCloud = verifiedOwnerToken;
+    if (!tokenForCloud && typeof b.firebaseIdToken === 'string' && b.firebaseIdToken.trim()) {
+      const candidate = b.firebaseIdToken.trim();
+      const gu = await verifyFirebaseIdToken(candidate);
+      if (gu && gu.emailVerified && gu.localId === active.account.googleUid) {
+        tokenForCloud = candidate;
+      }
+    }
+    if (tokenForCloud) {
+      await upsertAccountCredentialWithToken(active.account, tokenForCloud);
+    }
+  }
 
   // Revoke all other sessions for this account while preserving the active one
   const currentTokenHash = active.session.tokenHash;
@@ -2103,11 +2701,9 @@ app.post('/api/auth/forgot-password/google-reset', checkCsrf, async (req, res) =
     return;
   }
 
-  const account = accounts.find(
-    (a) =>
-      a.googleUid === googleUser.localId ||
-      (a.googleEmail && a.googleEmail.toLowerCase() === googleUser.email.toLowerCase())
-  );
+  const { account } = await findOrRestoreAccountByGoogle(googleUser, idToken, {
+    includeBuiltIn: true,
+  });
   if (!account) {
     res.status(404).json({
       error: `Akun Gmail "${googleUser.email}" belum terhubung dengan akun TIKI FinanceHub mana pun.`,
@@ -2118,6 +2714,9 @@ app.post('/api/auth/forgot-password/google-reset', checkCsrf, async (req, res) =
   account.passwordHash = hashPassword(newPassword);
   account.updatedAt = nowIso();
   saveAccounts();
+  if (!account.isBuiltIn && account.googleUid === googleUser.localId) {
+    await upsertAccountCredentialWithToken(account, idToken);
+  }
   revokeSessionsForAccount(account.id);
   closeStreamsForAccount(account.id, 'Password telah direset. Silakan login kembali.');
 
@@ -2125,6 +2724,380 @@ app.post('/api/auth/forgot-password/google-reset', checkCsrf, async (req, res) =
     ok: true,
     username: account.username,
     message: `Password untuk akun @${account.username} berhasil direset. Silakan login kembali.`,
+  });
+});
+
+// Shared helper: resolve a verified Google account consistently across login, registration, and status check
+async function findOrRestoreAccountByGoogle(
+  googleUser: VerifiedGoogleUser,
+  idToken: string,
+  options: { includeBuiltIn: boolean }
+): Promise<{ account?: AccountRecord; restoredFromCloud: boolean }> {
+  const normalizedEmail = googleUser.email.toLowerCase();
+  const safeGooglePhoto =
+    googleUser.photoUrl &&
+    googleUser.photoUrl.length <= 500 &&
+    /^https:\/\//.test(googleUser.photoUrl)
+      ? googleUser.photoUrl
+      : undefined;
+
+  let restoredFromCloud = false;
+  let account = accounts.find(
+    (a) =>
+      (options.includeBuiltIn || !a.isBuiltIn) &&
+      (a.googleUid === googleUser.localId ||
+        (a.googleEmail && a.googleEmail.toLowerCase() === normalizedEmail))
+  );
+
+  // Query caller's own appAccounts doc via Firestore rules to restore after restart or pull newer cloud profile/permissions
+  const cloudDocs = await queryFirestoreAccountsByGoogleUid(googleUser.localId, idToken);
+  if (cloudDocs.length > 0) {
+    const cloudDoc = cloudDocs[0];
+    const cloudId = typeof cloudDoc.id === 'string' ? cloudDoc.id : '';
+    const existingById =
+      account ||
+      accounts.find((a) => (options.includeBuiltIn || !a.isBuiltIn) && a.id === cloudId);
+    let cloudAvatar: string | undefined;
+    if (cloudDoc.hasCustomAvatar === true && cloudId) {
+      const avDoc = await fetchFirestoreDocWithToken('accountAvatars', cloudId, idToken);
+      if (avDoc && isSafeRasterAvatarDataUrl(avDoc.avatarUrl)) {
+        cloudAvatar = avDoc.avatarUrl;
+      }
+    }
+    const localUpdatedMs = existingById ? Date.parse(existingById.updatedAt || '') || 0 : -1;
+    const cloudUpdatedMs =
+      typeof cloudDoc.updatedAt === 'string' ? Date.parse(cloudDoc.updatedAt) || 0 : 0;
+
+    if (!existingById) {
+      const hydrated = sanitizeCloudAccountToRecord(cloudDoc, undefined, cloudAvatar);
+      if (hydrated && (options.includeBuiltIn || !hydrated.isBuiltIn)) {
+        // Avoid username collision with unrelated local account
+        const conflict = accounts.find(
+          (a) => a.username === hydrated.username && a.id !== hydrated.id
+        );
+        if (!conflict) {
+          accounts.push(hydrated);
+          saveAccounts();
+          account = hydrated;
+          restoredFromCloud = true;
+          broadcastLiveEvent('accounts:updated', {
+            kind: 'cloud_restore',
+            targetAccountId: hydrated.id,
+          });
+        }
+      }
+    } else if (cloudUpdatedMs > localUpdatedMs || (cloudAvatar && !existingById.avatarUrl)) {
+      const merged = sanitizeCloudAccountToRecord(cloudDoc, existingById, cloudAvatar);
+      if (merged) {
+        const idx = accounts.findIndex((a) => a.id === existingById.id);
+        if (idx >= 0) {
+          accounts[idx] = merged;
+          saveAccounts();
+          account = merged;
+          broadcastLiveEvent('avatar:updated', { targetAccountId: merged.id });
+        }
+      }
+    } else {
+      account = existingById;
+    }
+  }
+
+  // Keep googleUid / googleEmail / googleAvatarUrl aligned with the verified Google identity
+  if (account) {
+    let identityChanged = false;
+    if (account.googleUid !== googleUser.localId) {
+      account.googleUid = googleUser.localId;
+      identityChanged = true;
+    }
+    const clippedEmail = googleUser.email.slice(0, 160);
+    if (!account.googleEmail || account.googleEmail.toLowerCase() !== normalizedEmail) {
+      account.googleEmail = clippedEmail;
+      identityChanged = true;
+    }
+    if (safeGooglePhoto && account.googleAvatarUrl !== safeGooglePhoto) {
+      account.googleAvatarUrl = safeGooglePhoto;
+      identityChanged = true;
+    }
+    if (identityChanged) {
+      saveAccounts();
+    }
+    // Restore owner-only salted scrypt passwordHash from /accountCredentials/{accountId} (never touches built-in accounts)
+    if (!account.isBuiltIn && account.googleUid === googleUser.localId) {
+      const cloudCred = await fetchAccountCredentialWithToken(
+        account.id,
+        googleUser.localId,
+        idToken
+      );
+      if (cloudCred) {
+        const localUpdatedMs = Date.parse(account.updatedAt || '') || 0;
+        if (restoredFromCloud || cloudCred.updatedAtMs >= localUpdatedMs) {
+          if (account.passwordHash !== cloudCred.passwordHash) {
+            account.passwordHash = cloudCred.passwordHash;
+            saveAccounts();
+          }
+        }
+      }
+    }
+  }
+
+  return { account, restoredFromCloud };
+}
+
+// Login with verified Google account (automatically restores registered account from Cloud Firestore if server restarted)
+app.post('/api/auth/google-login', checkCsrf, async (req, res) => {
+  const body = (req.body || {}) as { idToken?: unknown };
+  const idToken = typeof body.idToken === 'string' ? body.idToken.trim() : '';
+  const googleUser = await verifyFirebaseIdToken(idToken);
+  if (!googleUser || !googleUser.emailVerified) {
+    res.status(401).json({ error: 'Verifikasi akun Google gagal atau email belum terverifikasi.' });
+    return;
+  }
+
+  const { account, restoredFromCloud } = await findOrRestoreAccountByGoogle(googleUser, idToken, {
+    includeBuiltIn: true,
+  });
+
+  if (!account) {
+    res.status(404).json({
+      code: 'ACCOUNT_NOT_REGISTERED',
+      error: `Akun Google "${googleUser.email}" belum terdaftar di Finance TIKI PLW. Silakan daftar melalui tab Daftar Akun terlebih dahulu.`,
+    });
+    return;
+  }
+
+  if (account.status === 'pending') {
+    res.status(403).json({
+      code: 'PENDING_APPROVAL',
+      error: 'Akun Anda masih menunggu izin akses dari DIREKTUR TIKI PLW.',
+    });
+    return;
+  }
+  if (account.status === 'rejected') {
+    res.status(403).json({
+      code: 'REJECTED',
+      error: 'Permintaan akses akun Anda ditolak oleh DIREKTUR TIKI PLW.',
+    });
+    return;
+  }
+  if (account.status === 'revoked') {
+    res.status(403).json({
+      code: 'REVOKED',
+      error: 'Akses akun Anda telah dinonaktifkan oleh DIREKTUR TIKI PLW.',
+    });
+    return;
+  }
+
+  const rawToken = crypto.randomBytes(32).toString('hex');
+  const tokenHash = hashToken(rawToken);
+  const now = Date.now();
+  sessions[tokenHash] = {
+    tokenHash,
+    accountId: account.id,
+    username: account.username,
+    role: account.role,
+    createdAt: now,
+    lastActiveAt: now,
+  };
+  saveSessions();
+  setSessionCookie(req, res, rawToken);
+
+  res.json({
+    authenticated: true,
+    restoredFromCloud,
+    user: toPublicAccount(account),
+    lastActiveAt: now,
+    pendingCount:
+      account.role === 'direktur' || account.role === 'admin' ? countPendingTotal() : 0,
+  });
+});
+
+// Reconcile all registered accounts & custom avatars from Cloud Firestore (Direktur/Admin + verified Firestore admin token)
+app.post('/api/accounts/reconcile-from-cloud', checkCsrf, async (req, res) => {
+  const manager = requireDirekturOrAdmin(req, res);
+  if (!manager) return;
+
+  const body = (req.body || {}) as { idToken?: unknown };
+  const idToken = typeof body.idToken === 'string' ? body.idToken.trim() : '';
+  const googleUser = await verifyFirebaseIdToken(idToken);
+  if (!googleUser || !googleUser.emailVerified) {
+    res.status(401).json({ error: 'Token Google tidak valid atau belum terverifikasi.' });
+    return;
+  }
+
+  const listAcc = await listFirestoreCollectionWithToken('appAccounts', idToken, 200);
+  if (!listAcc.ok) {
+    const emailLower = (googleUser.email || '').trim().toLowerCase();
+    const isBootstrap =
+      emailLower === 'frzznaim@gmail.com' || emailLower === 'frzzberkas@gmail.com';
+    res.status(listAcc.status === 403 ? 403 : 502).json({
+      error:
+        listAcc.status === 403
+          ? isBootstrap
+            ? `Email ${googleUser.email} sudah Admin, tetapi Firestore Rules terbaru belum dipublikasikan di Firebase Console (project polished-standard-ltpdm). Silakan salin & Publish isi file firestore.rules.`
+            : `Akun Google (${googleUser.email}) belum memiliki izin Admin di Cloud Firestore Rules. Hubungkan dengan frzznaim@gmail.com / frzzberkas@gmail.com atau beri izin Admin pada /admins/${googleUser.localId}.`
+          : 'Gagal membaca daftar akun dari Cloud Firestore.',
+    });
+    return;
+  }
+
+  const listAv = await listFirestoreCollectionWithToken('accountAvatars', idToken, 200);
+  const avatarMap = new Map<string, string>();
+  if (listAv.ok) {
+    for (const av of listAv.docs) {
+      if (typeof av.id === 'string' && isSafeRasterAvatarDataUrl(av.avatarUrl)) {
+        avatarMap.set(av.id, av.avatarUrl);
+      }
+    }
+  }
+
+  let restoredCount = 0;
+  let updatedCount = 0;
+  for (const cloudDoc of listAcc.docs) {
+    const cloudId = typeof cloudDoc.id === 'string' ? cloudDoc.id : '';
+    if (!cloudId) continue;
+    const cloudAvatar = avatarMap.get(cloudId);
+    const existingIdx = accounts.findIndex((a) => a.id === cloudId);
+    if (existingIdx < 0) {
+      const hydrated = sanitizeCloudAccountToRecord(cloudDoc, undefined, cloudAvatar);
+      if (!hydrated) continue;
+      // Check username/googleUid collision
+      const conflictIdx = accounts.findIndex(
+        (a) =>
+          (a.googleUid && hydrated.googleUid && a.googleUid === hydrated.googleUid) ||
+          a.username === hydrated.username
+      );
+      if (conflictIdx >= 0) continue;
+      accounts.push(hydrated);
+      restoredCount += 1;
+    } else {
+      const existing = accounts[existingIdx];
+      const localMs = Date.parse(existing.updatedAt || '') || 0;
+      const cloudMs =
+        typeof cloudDoc.updatedAt === 'string' ? Date.parse(cloudDoc.updatedAt) || 0 : 0;
+      if (cloudMs > localMs || (cloudAvatar && !existing.avatarUrl)) {
+        const merged = sanitizeCloudAccountToRecord(cloudDoc, existing, cloudAvatar);
+        if (merged) {
+          accounts[existingIdx] = merged;
+          // Keep active session roles in sync
+          for (const sess of Object.values(sessions)) {
+            if (sess.accountId === merged.id) {
+              sess.role = merged.role;
+              sess.username = merged.username;
+            }
+          }
+          updatedCount += 1;
+        }
+      }
+    }
+  }
+
+  if (restoredCount > 0 || updatedCount > 0) {
+    saveAccounts();
+    saveSessions();
+    broadcastLiveEvent('accounts:updated', { kind: 'cloud_reconcile', actorId: manager.id });
+    broadcastLiveEvent('avatar:updated', { actorId: manager.id });
+  }
+
+  res.json({
+    ok: true,
+    restoredCount,
+    updatedCount,
+    accounts: accounts.map(toPublicAccount),
+    pendingCount: countPendingTotal(),
+  });
+});
+
+// Permanently delete the caller's own registered account (requires password or verified Google confirmation)
+app.post('/api/auth/account/delete', checkCsrf, async (req, res) => {
+  const active = getActiveSession(req);
+  if (!active || active.expired) {
+    clearSessionCookie(req, res);
+    res.status(401).json({ error: 'Sesi Anda telah berakhir. Silakan login kembali.', expired: true });
+    return;
+  }
+
+  const account = active.account;
+  if (account.isBuiltIn || isBuiltInAccountId(account.id)) {
+    res.status(400).json({
+      code: 'BUILT_IN_PROTECTED',
+      error:
+        'Akun bawaan utama sistem tidak dapat dihapus permanen agar akses manajemen cabang tidak terkunci. Anda tetap dapat menghapusnya dari daftar perangkat ini.',
+    });
+    return;
+  }
+
+  const b = (req.body || {}) as {
+    currentPassword?: unknown;
+    googleIdToken?: unknown;
+    firebaseIdToken?: unknown;
+  };
+
+  let verified = false;
+  let ownerToken = '';
+
+  if (typeof b.googleIdToken === 'string' && b.googleIdToken.trim()) {
+    const rawToken = b.googleIdToken.trim();
+    const gu = await verifyFirebaseIdToken(rawToken);
+    if (!gu || !gu.emailVerified) {
+      res.status(401).json({ error: 'Verifikasi akun Google gagal.' });
+      return;
+    }
+    const matchesUid = account.googleUid && account.googleUid === gu.localId;
+    const matchesEmail =
+      account.googleEmail && account.googleEmail.toLowerCase() === gu.email.toLowerCase();
+    if (!matchesUid && !matchesEmail) {
+      res.status(403).json({ error: 'Akun Google yang dipilih tidak cocok dengan akun ini.' });
+      return;
+    }
+    verified = true;
+    if (matchesUid) ownerToken = rawToken;
+  } else if (typeof b.currentPassword === 'string' && b.currentPassword) {
+    if (!verifyPassword(b.currentPassword, account.passwordHash)) {
+      res.status(401).json({ error: 'Password saat ini salah.' });
+      return;
+    }
+    verified = true;
+  }
+
+  if (!verified) {
+    res.status(400).json({
+      error: 'Masukkan password saat ini atau verifikasi akun Google untuk menghapus akun.',
+    });
+    return;
+  }
+
+  // Optional silent cleanup token when user verified by password
+  if (!ownerToken && typeof b.firebaseIdToken === 'string' && b.firebaseIdToken.trim() && account.googleUid) {
+    const candidate = b.firebaseIdToken.trim();
+    const gu = await verifyFirebaseIdToken(candidate);
+    if (gu && gu.emailVerified && gu.localId === account.googleUid) {
+      ownerToken = candidate;
+    }
+  }
+
+  const deletedId = account.id;
+  const deletedUsername = account.username;
+
+  if (ownerToken) {
+    await deleteFirestoreDocWithToken('accountCredentials', deletedId, ownerToken);
+    await deleteFirestoreDocWithToken('accountAvatars', deletedId, ownerToken);
+    await deleteFirestoreDocWithToken('appAccounts', deletedId, ownerToken);
+  }
+
+  const idx = accounts.findIndex((a) => a.id === deletedId);
+  if (idx >= 0) {
+    accounts.splice(idx, 1);
+    saveAccounts();
+  }
+  revokeSessionsForAccount(deletedId);
+  closeStreamsForAccount(deletedId, 'Akun Anda telah dihapus permanen.');
+  clearSessionCookie(req, res);
+  broadcastAccountsUpdated('account', deletedId);
+
+  res.json({
+    ok: true,
+    deletedUsername,
+    message: `Akun @${deletedUsername} berhasil dihapus secara permanen.`,
   });
 });
 
@@ -2137,7 +3110,9 @@ app.post('/api/accounts/status', checkCsrf, async (req, res) => {
     res.status(401).json({ error: 'Verifikasi akun Google gagal atau email belum terverifikasi.' });
     return;
   }
-  const existing = accounts.find((a) => !a.isBuiltIn && a.googleUid === googleUser.localId);
+  const { account: existing } = await findOrRestoreAccountByGoogle(googleUser, idToken, {
+    includeBuiltIn: false,
+  });
   if (!existing) {
     res.json({ registered: false, account: null });
     return;
@@ -2177,16 +3152,18 @@ app.post('/api/accounts/register', checkCsrf, async (req, res) => {
     return;
   }
 
-  const existingByGoogle = accounts.find((a) => !a.isBuiltIn && a.googleUid === googleUser.localId);
+  const { account: existingByGoogle } = await findOrRestoreAccountByGoogle(googleUser, idToken, {
+    includeBuiltIn: true,
+  });
   if (existingByGoogle) {
     res.status(409).json({
       code: 'GOOGLE_ALREADY_REGISTERED',
       account: toPublicAccount(existingByGoogle),
       error:
         existingByGoogle.status === 'pending'
-          ? 'Akun Google ini sudah terdaftar dan masih menunggu izin akses dari DIREKTUR TIKI PLW.'
+          ? `Akun Google ini sudah terdaftar dengan username "${existingByGoogle.username}" dan masih menunggu izin akses dari DIREKTUR TIKI PLW.`
           : existingByGoogle.status === 'approved'
-            ? `Akun Google ini sudah terdaftar dengan username "${existingByGoogle.username}". Silakan langsung login.`
+            ? `Akun Google ini sudah terdaftar dengan username "${existingByGoogle.username}". Silakan langsung klik "Masuk dengan Akun Google" atau login dengan username tersebut.`
             : 'Akun Google ini sudah pernah didaftarkan sebelumnya. Hubungi DIREKTUR TIKI PLW.',
     });
     return;
@@ -2215,7 +3192,7 @@ app.post('/api/accounts/register', checkCsrf, async (req, res) => {
       googleUser.photoUrl && googleUser.photoUrl.length <= 500 && /^https:\/\//.test(googleUser.photoUrl)
         ? googleUser.photoUrl
         : undefined,
-    branch: 'Cabang Utama Kota Palu',
+    branch: 'Agen Utama Kota Palu',
     department: 'Operasional Cabang',
     createdAt: ts,
     updatedAt: ts,
@@ -2225,6 +3202,12 @@ app.post('/api/accounts/register', checkCsrf, async (req, res) => {
   accounts.push(newAcc);
   saveAccounts();
   broadcastAccountsUpdated('pending', newAcc.id);
+
+  // Save profile first so /accountCredentials create rule can verify owner googleUid, then persist owner-only scrypt hash
+  const appDocSaved = await upsertRegistrationAppAccountWithToken(newAcc, idToken);
+  if (appDocSaved) {
+    await upsertAccountCredentialWithToken(newAcc, idToken);
+  }
 
   res.status(201).json({
     ok: true,
@@ -2456,6 +3439,142 @@ app.post('/api/accounts/:id/menus', checkCsrf, (req, res) => {
   res.json({ ok: true, account: toPublicAccount(target), pendingCount: countPendingTotal() });
 });
 
+// Employee requests full Director-equivalent access (all menus + managing accounts/approvals)
+app.post('/api/full-access-requests', checkCsrf, (req, res) => {
+  const active = getActiveSession(req);
+  if (!active || active.expired) {
+    clearSessionCookie(req, res);
+    res.status(401).json({ error: 'Sesi telah berakhir. Silakan login kembali.', expired: true });
+    return;
+  }
+  if (active.account.role === 'direktur' || active.account.role === 'admin') {
+    res.json({
+      ok: true,
+      alreadyAllowed: true,
+      user: toPublicAccount(active.account),
+    });
+    return;
+  }
+  const body = (req.body || {}) as { reason?: unknown };
+  const reason =
+    typeof body.reason === 'string' ? body.reason.trim().slice(0, 200) : '';
+  const ts = nowIso();
+  active.account.fullAccessRequest = {
+    status: 'pending',
+    requestedAt: ts,
+    reason: reason || undefined,
+  };
+  active.account.updatedAt = ts;
+  saveAccounts();
+  broadcastAccountsUpdated('account', active.account.id);
+  res.json({ ok: true, user: toPublicAccount(active.account) });
+});
+
+app.post('/api/full-access-requests/cancel', checkCsrf, (req, res) => {
+  const active = getActiveSession(req);
+  if (!active || active.expired) {
+    clearSessionCookie(req, res);
+    res.status(401).json({ error: 'Sesi telah berakhir. Silakan login kembali.', expired: true });
+    return;
+  }
+  if (active.account.fullAccessRequest?.status === 'pending') {
+    active.account.fullAccessRequest = undefined;
+    active.account.updatedAt = nowIso();
+    saveAccounts();
+    broadcastAccountsUpdated('account', active.account.id);
+  }
+  res.json({ ok: true, user: toPublicAccount(active.account) });
+});
+
+// Direktur & Admin promote/demote registered accounts (up to full Director-equivalent access)
+app.post('/api/accounts/:id/role', checkCsrf, (req, res) => {
+  const manager = requireDirekturOrAdmin(req, res);
+  if (!manager) return;
+  const target = accounts.find((a) => a.id === req.params.id && !a.isBuiltIn);
+  if (!target) {
+    res.status(404).json({ error: 'Akun tidak ditemukan atau merupakan akun utama sistem.' });
+    return;
+  }
+  if (target.id === manager.id) {
+    res.status(400).json({ error: 'Anda tidak dapat menurunkan atau mengubah peran akun Anda sendiri.' });
+    return;
+  }
+  const body = (req.body || {}) as { role?: unknown; decision?: unknown };
+  const ts = nowIso();
+
+  if (body.decision === 'reject') {
+    target.fullAccessRequest = {
+      status: 'rejected',
+      requestedAt: target.fullAccessRequest?.requestedAt || ts,
+      reason: target.fullAccessRequest?.reason,
+      decidedAt: ts,
+      decidedBy: manager.username,
+    };
+    target.updatedAt = ts;
+    saveAccounts();
+    broadcastAccountsUpdated('account', target.id);
+    res.json({ ok: true, account: toPublicAccount(target), pendingCount: countPendingTotal() });
+    return;
+  }
+
+  if (body.role !== 'direktur' && body.role !== 'karyawan') {
+    res.status(400).json({ error: 'Peran tujuan tidak valid.' });
+    return;
+  }
+
+  if (body.role === 'direktur' && target.status !== 'approved') {
+    target.status = 'approved';
+    target.approvedAt = target.approvedAt || ts;
+    target.approvedBy = target.approvedBy || manager.username;
+    target.rejectedReason = undefined;
+  }
+
+  target.role = body.role;
+  if (body.role === 'direktur') {
+    target.allowedMenus = [...LOCKABLE_MENUS];
+    if (Array.isArray(target.menuRequests)) {
+      target.menuRequests = target.menuRequests.map((r) =>
+        r.status === 'pending'
+          ? { ...r, status: 'approved', decidedAt: ts, decidedBy: manager.username }
+          : r
+      );
+    }
+    target.fullAccessRequest = {
+      status: 'approved',
+      requestedAt: target.fullAccessRequest?.requestedAt || ts,
+      reason: target.fullAccessRequest?.reason,
+      decidedAt: ts,
+      decidedBy: manager.username,
+    };
+  } else {
+    target.fullAccessRequest =
+      target.fullAccessRequest?.status === 'pending'
+        ? {
+            ...target.fullAccessRequest,
+            status: 'rejected',
+            decidedAt: ts,
+            decidedBy: manager.username,
+          }
+        : undefined;
+  }
+
+  // Keep active in-memory/persisted sessions in sync with the updated role
+  let sessionChanged = false;
+  for (const s of Object.values(sessions)) {
+    if (s.accountId === target.id && s.role !== target.role) {
+      s.role = target.role;
+      sessionChanged = true;
+    }
+  }
+  if (sessionChanged) saveSessions();
+
+  target.updatedAt = ts;
+  saveAccounts();
+  broadcastAccountsUpdated('account', target.id);
+  broadcastAccountsUpdated('menu', target.id);
+  res.json({ ok: true, account: toPublicAccount(target), pendingCount: countPendingTotal() });
+});
+
 // ---------- Server-side Finance Data Sync API (auto fallback when Google Cloud Auth isn't linked) ----------
 function requireApprovedSession(req: Request, res: Response): AccountRecord | null {
   const active = getActiveSession(req);
@@ -2579,7 +3698,7 @@ app.post('/api/data/transactions', checkCsrf, (req, res) => {
     category: String(b.category || 'Lain-lain').trim().slice(0, 80) || 'Lain-lain',
     description: String(b.description || '').trim().slice(0, 240),
     amount,
-    branch: String(b.branch || 'Cabang Utama Kota Palu').trim().slice(0, 80),
+    branch: String(b.branch || 'Agen Utama Kota Palu').trim().slice(0, 80),
     paymentMethod: String(b.paymentMethod || 'Tunai / Kas').slice(0, 40),
     status,
     notes: String(b.notes || '').trim().slice(0, 400),
@@ -3092,7 +4211,7 @@ app.post('/api/data/debts', checkCsrf, (req, res) => {
     category: 'Pinjaman / Utang',
     description: `Pinjaman dari ${lenderName}`,
     amount,
-    branch: 'Cabang Utama Kota Palu',
+    branch: 'Agen Utama Kota Palu',
     paymentMethod,
     status: user.role === 'direktur' || user.role === 'admin' ? 'terverifikasi' : 'tercatat',
     notes,
@@ -3291,7 +4410,7 @@ app.post('/api/data/debts/:id/payments', checkCsrf, (req, res) => {
     category: 'Pembayaran Utang',
     description,
     amount: payAmount,
-    branch: 'Cabang Utama Kota Palu',
+    branch: 'Agen Utama Kota Palu',
     paymentMethod,
     status: user.role === 'direktur' || user.role === 'admin' ? 'terverifikasi' : 'tercatat',
     notes: payNotes || String(existing.notes || ''),
@@ -3505,7 +4624,7 @@ app.post('/api/data/debts/:id/status', checkCsrf, (req, res) => {
       category: 'Pembayaran Utang',
       description: `Pelunasan utang ke ${String(existing.lenderName || '')}`,
       amount: remaining,
-      branch: 'Cabang Utama Kota Palu',
+      branch: 'Agen Utama Kota Palu',
       paymentMethod,
       status: user.role === 'direktur' || user.role === 'admin' ? 'terverifikasi' : 'tercatat',
       notes: String(existing.notes || ''),

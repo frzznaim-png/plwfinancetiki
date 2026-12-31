@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { KpiCard } from './KpiCard';
 import { UserAvatarChip } from './UserAvatarChip';
+import { MarqueeText } from './MarqueeText';
 import {
   DEFAULT_BRANCH,
   EXPENSE_PIE_COLORS,
@@ -28,6 +29,7 @@ import {
 } from '../lib/formatters';
 import { downloadSubAgenReportAsJpg } from '../lib/summaryReportJpg';
 import { ExpenseDonutChart } from './ExpenseDonutChart';
+import { CategoryDetailModal } from './CategoryDetailModal';
 import { RupiahCell } from './RupiahCell';
 
 interface SubAgenViewProps {
@@ -59,6 +61,7 @@ export function SubAgenView({
   const [savingSubAgen, setSavingSubAgen] = useState(false);
   const [subAgenError, setSubAgenError] = useState<string | null>(null);
   const [exportingJpg, setExportingJpg] = useState(false);
+  const [modalSubAgen, setModalSubAgen] = useState<string | null>(null);
 
   // All sub agen expenses for selectedYear (official + custom + auto-detected SA ...)
   const yearSubAgenEntries = useMemo(() => {
@@ -354,9 +357,14 @@ export function SubAgenView({
               )}
             </span>
           </div>
-          <h2 className="text-xl font-bold text-slate-900">
-            Rekapitulasi Pengeluaran Sub Agen — {periodLabel}
-          </h2>
+          <div className="space-y-0.5">
+            <h2 className="text-xl font-bold text-slate-900 leading-tight">
+              Rekapitulasi Pengeluaran Sub Agen
+            </h2>
+            <p className="text-xs font-semibold text-[#0040C0]">
+              {periodLabel}
+            </p>
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0 no-print">
@@ -506,6 +514,7 @@ export function SubAgenView({
             subtitle="Porsi nominal pengeluaran masing-masing Sub Agen (Donggala, Buol, Parigi, dll.)"
             data={donutData}
             emptyMessage={`Belum ada pengeluaran Sub Agen pada ${periodLabel}. Masukkan pengeluaran dengan tulisan "SA" atau "Sub Agen" beserta nama kota di Laporan Harian.`}
+            onSliceClick={(name) => setModalSubAgen(name)}
           />
         </div>
 
@@ -547,7 +556,15 @@ export function SubAgenView({
                   return (
                     <tr
                       key={row.name}
-                      onClick={() => setSubAgenFilter(selected ? 'ALL' : row.name)}
+                      onClick={() => {
+                        setSubAgenFilter(selected ? 'ALL' : row.name);
+                        if (row.count > 0) setModalSubAgen(row.name);
+                      }}
+                      title={
+                        row.count > 0
+                          ? `Klik untuk membuka rincian ${row.name === OTHER_SUB_AGEN_NAME ? row.name : `Sub Agen ${row.name}`}`
+                          : undefined
+                      }
                       className={`cursor-pointer transition-colors ${
                         selected ? 'bg-blue-50/90' : 'hover:bg-slate-50'
                       }`}
@@ -562,11 +579,11 @@ export function SubAgenView({
                               className="w-2.5 h-2.5 rounded-sm shrink-0"
                               style={{ backgroundColor: row.total > 0 ? dotColor : '#CBD5E1' }}
                             />
-                            <span className="font-semibold text-slate-900 truncate">
+                            <MarqueeText className="font-semibold text-slate-900 flex-1">
                               {row.name === OTHER_SUB_AGEN_NAME
                                 ? row.name
                                 : `Sub Agen ${row.name}`}
-                            </span>
+                            </MarqueeText>
                             {row.isCustom && (
                               <span className="px-1.5 py-0.5 rounded bg-blue-50 text-[#0040C0] text-[9px] font-bold uppercase shrink-0">
                                 Baru
@@ -754,6 +771,20 @@ export function SubAgenView({
         </div>
       </div>
 
+      {modalSubAgen && (
+        <CategoryDetailModal
+          categoryName={
+            modalSubAgen === OTHER_SUB_AGEN_NAME ? modalSubAgen : `Sub Agen ${modalSubAgen}`
+          }
+          periodLabel={periodLabel}
+          transactions={periodEntries
+            .filter((e) => e.subAgenName === modalSubAgen)
+            .map((e) => e.tx)}
+          onClose={() => setModalSubAgen(null)}
+          onOpenDate={onOpenDate}
+          routeKey="sub_agen"
+        />
+      )}
     </div>
   );
 }

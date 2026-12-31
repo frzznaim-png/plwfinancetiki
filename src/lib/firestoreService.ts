@@ -16,25 +16,83 @@ import {
 import { db, handleFirestoreError, OperationType } from './firebase';
 import type {
   AppConfigMeta,
+  AppSessionUser,
   CorporateCompany,
   CorporateDiscRate,
+  DebtPaymentRecord,
+  DebtRecord,
+  DebtScope,
+  DebtStatus,
   FinanceMenu,
   FinancialTransaction,
+  LockableMenuRoute,
   MenuFinanceType,
   PaymentMethod,
   TransactionStatus,
   TransactionType,
+  TrashItem,
+  TrashSourceMenu,
   UserProfile,
   UserRole,
   UserWithPrivate,
+} from '../types/finance';
+import {
+  DEBT_DAILY_TX_PREFIX,
+  DEBT_KHUSUS_TX_PREFIX,
+  DAILY_MENU_ID,
+  computeDebtStatus,
+  getDebtPaidAmount,
+  getDebtPayments,
+  getDebtRemainingAmount,
+  isMonthlyDirectorTransaction,
 } from '../types/finance';
 import {
   buildSampleTikiTransactions,
   DAILY_MENU_DEFINITION,
   DEFAULT_TIKI_MENUS,
 } from '../data/seedData';
-import { sanitizeId, slugify } from './formatters';
+import {
+  getLocalTimeZoneId,
+  getLocalTimezoneLabel,
+  sanitizeId,
+  slugify,
+} from './formatters';
 import { encodeCorpExtraNotes } from './corpExtra';
+
+const ALLOWED_PAYMENT_METHODS: PaymentMethod[] = [
+  'Transfer Bank',
+  'Tunai / Kas',
+  'QRIS',
+  'Giro / Cek',
+  'Tempo Korporat',
+  'COD (Bayar di Tujuan)',
+];
+
+function safePaymentMethod(raw?: string): PaymentMethod {
+  return ALLOWED_PAYMENT_METHODS.includes(raw as PaymentMethod)
+    ? (raw as PaymentMethod)
+    : 'Tunai / Kas';
+}
+
+function getTzFields(): { updatedTz: string; updatedTzId: string } {
+  return {
+    updatedTz: getLocalTimezoneLabel().slice(0, 20),
+    updatedTzId: getLocalTimeZoneId().slice(0, 64),
+  };
+}
+
+function toEpochMs(raw: unknown): number {
+  if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
+  if (raw && typeof raw === 'object' && 'toMillis' in raw) {
+    const fn = (raw as { toMillis?: () => number }).toMillis;
+    if (typeof fn === 'function') return fn.call(raw);
+  }
+  if (raw && typeof raw === 'object' && 'seconds' in raw) {
+    const sec = Number((raw as { seconds?: unknown }).seconds);
+    if (Number.isFinite(sec)) return sec * 1000;
+  }
+  return Date.now();
+}
 
 export interface MenuInputPayload {
   name: string;
@@ -119,6 +177,21 @@ function buildOptionalCorpFields(payload: TransactionInputPayload): Record<strin
   }
   if (payload.disc10 !== undefined && Number.isFinite(payload.disc10)) {
     out.disc10 = Math.max(0, Math.min(999_999_999_999, Math.round(payload.disc10)));
+  }
+  if (payload.refNo !== undefined) {
+    out.refNo = payload.refNo.trim().slice(0, 60);
+  }
+  if (payload.puNo !== undefined) {
+    out.puNo = payload.puNo.trim().slice(0, 60);
+  }
+  if (payload.surcharge !== undefined && Number.isFinite(payload.surcharge)) {
+    out.surcharge = Math.max(0, Math.min(999_999_999_999, Math.round(payload.surcharge)));
+  }
+  if (payload.packing !== undefined && Number.isFinite(payload.packing)) {
+    out.packing = Math.max(0, Math.min(999_999_999_999, Math.round(payload.packing)));
+  }
+  if (payload.insurance !== undefined && Number.isFinite(payload.insurance)) {
+    out.insurance = Math.max(0, Math.min(999_999_999_999, Math.round(payload.insurance)));
   }
   return out;
 }
@@ -344,7 +417,7 @@ export async function createTransaction(
       description: payload.description.trim().slice(0, 240),
       amount: Math.max(1, Math.min(999_999_999_999, Math.round(payload.amount))),
       branch: payload.branch.trim().slice(0, 80),
-      paymentMethod: payload.paymentMethod,
+      paymentMethod: safePaymentMethod(payload.paymentMethod),
       status,
       notes: packedNotes,
       ...corpFields,
@@ -352,6 +425,7 @@ export async function createTransaction(
       createdByName: (userName || 'Karyawan TIKI').trim().slice(0, 100),
       updatedBy: userUid,
       updatedByName: (userName || 'Karyawan TIKI').trim().slice(0, 100),
+      ...getTzFields(),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -398,11 +472,12 @@ export async function updateTransaction(
         description: payload.description.trim().slice(0, 240),
         amount: Math.max(1, Math.min(999_999_999_999, Math.round(payload.amount))),
         branch: payload.branch.trim().slice(0, 80),
-        paymentMethod: payload.paymentMethod,
+        paymentMethod: safePaymentMethod(payload.paymentMethod),
         status: payload.status,
         notes: packedNotes,
         ...corpFields,
         ...auditFields,
+        ...getTzFields(),
         updatedAt: serverTimestamp(),
       });
     } else {
@@ -418,11 +493,12 @@ export async function updateTransaction(
         description: payload.description.trim().slice(0, 240),
         amount: Math.max(1, Math.min(999_999_999_999, Math.round(payload.amount))),
         branch: payload.branch.trim().slice(0, 80),
-        paymentMethod: payload.paymentMethod,
+        paymentMethod: safePaymentMethod(payload.paymentMethod),
         status: safeStatus,
         notes: packedNotes,
         ...corpFields,
         ...auditFields,
+        ...getTzFields(),
         updatedAt: serverTimestamp(),
       });
     }
@@ -435,18 +511,21 @@ export async function updateTransactionStatus(
   txId: string,
   status: TransactionStatus,
   editorUid?: string,
-  editorName?: string
+  editorName?: string,
+  paymentMethod?: PaymentMethod
 ): Promise<void> {
   const path = `transactions/${txId}`;
   try {
     await updateDoc(doc(db, 'transactions', txId), {
       status,
+      ...(paymentMethod ? { paymentMethod: safePaymentMethod(paymentMethod) } : {}),
       ...(editorUid
         ? {
             updatedBy: editorUid,
             updatedByName: (editorName || 'Admin Finance').trim().slice(0, 100),
           }
         : {}),
+      ...getTzFields(),
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
@@ -543,6 +622,7 @@ export async function saveDailyNote(
       content: content.slice(0, 5000),
       updatedBy: editorUid,
       updatedByName: (editorName || 'Pegawai TIKI').trim().slice(0, 100),
+      ...getTzFields(),
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
@@ -616,6 +696,1102 @@ export async function deleteCorporateCompany(companyId: string): Promise<void> {
     await deleteDoc(doc(db, 'corporateCompanies', companyId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export interface SharedListsData {
+  customDailyCategories: string[];
+  customKhususCategories: string[];
+  customSubAgens: string[];
+}
+
+async function readSharedLists(
+  listsRef: ReturnType<typeof doc>
+): Promise<{ exists: boolean; data: SharedListsData }> {
+  const snap = await getDoc(listsRef);
+  if (!snap.exists()) {
+    return {
+      exists: false,
+      data: {
+        customDailyCategories: [],
+        customKhususCategories: [],
+        customSubAgens: [],
+      },
+    };
+  }
+  const raw = snap.data() as Record<string, unknown>;
+  return {
+    exists: true,
+    data: {
+      customDailyCategories: Array.isArray(raw.customDailyCategories)
+        ? raw.customDailyCategories.filter((c): c is string => typeof c === 'string')
+        : [],
+      customKhususCategories: Array.isArray(raw.customKhususCategories)
+        ? raw.customKhususCategories.filter((c): c is string => typeof c === 'string')
+        : [],
+      customSubAgens: Array.isArray(raw.customSubAgens)
+        ? raw.customSubAgens.filter((s): s is string => typeof s === 'string')
+        : [],
+    },
+  };
+}
+
+export async function addCustomCategoryInFirestore(
+  scope: 'daily' | 'khusus',
+  name: string,
+  userUid: string
+): Promise<string[]> {
+  const clean = name.trim().slice(0, 60);
+  if (!clean) throw new Error('Nama kategori tidak boleh kosong.');
+  const path = 'sharedMeta/lists';
+  const ref = doc(db, 'sharedMeta', 'lists');
+  try {
+    const { exists, data } = await readSharedLists(ref);
+    const key = scope === 'khusus' ? 'customKhususCategories' : 'customDailyCategories';
+    const current = data[key];
+    const alreadyExists = current.some((c) => c.toLowerCase() === clean.toLowerCase());
+    const nextList = alreadyExists ? current : [...current, clean].slice(0, 50);
+    const payload = {
+      customDailyCategories: scope === 'daily' ? nextList : data.customDailyCategories,
+      customKhususCategories: scope === 'khusus' ? nextList : data.customKhususCategories,
+      customSubAgens: data.customSubAgens,
+      updatedBy: userUid,
+      updatedAt: serverTimestamp(),
+    };
+    if (exists) {
+      await updateDoc(ref, payload);
+    } else {
+      await setDoc(ref, payload);
+    }
+    return nextList;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function addCustomSubAgenInFirestore(
+  name: string,
+  userUid: string
+): Promise<string[]> {
+  const clean = name.trim().slice(0, 60);
+  if (!clean) throw new Error('Nama Sub Agen tidak boleh kosong.');
+  const path = 'sharedMeta/lists';
+  const ref = doc(db, 'sharedMeta', 'lists');
+  try {
+    const { exists, data } = await readSharedLists(ref);
+    const alreadyExists = data.customSubAgens.some(
+      (s) => s.toLowerCase() === clean.toLowerCase()
+    );
+    const nextList = alreadyExists
+      ? data.customSubAgens
+      : [...data.customSubAgens, clean].slice(0, 50);
+    const payload = {
+      customDailyCategories: data.customDailyCategories,
+      customKhususCategories: data.customKhususCategories,
+      customSubAgens: nextList,
+      updatedBy: userUid,
+      updatedAt: serverTimestamp(),
+    };
+    if (exists) {
+      await updateDoc(ref, payload);
+    } else {
+      await setDoc(ref, payload);
+    }
+    return nextList;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteCustomSubAgenInFirestore(
+  name: string,
+  userUid: string
+): Promise<string[]> {
+  const target = name.trim().toLowerCase();
+  const path = 'sharedMeta/lists';
+  const ref = doc(db, 'sharedMeta', 'lists');
+  try {
+    const { exists, data } = await readSharedLists(ref);
+    const nextList = data.customSubAgens.filter((s) => s.toLowerCase() !== target);
+    const payload = {
+      customDailyCategories: data.customDailyCategories,
+      customKhususCategories: data.customKhususCategories,
+      customSubAgens: nextList,
+      updatedBy: userUid,
+      updatedAt: serverTimestamp(),
+    };
+    if (exists) {
+      await updateDoc(ref, payload);
+    } else {
+      await setDoc(ref, payload);
+    }
+    return nextList;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export function hydrateFirestoreDebt(id: string, raw: Record<string, unknown>): DebtRecord {
+  const statusRaw = String(raw.status || 'belum_terbayar');
+  const status: DebtStatus =
+    statusRaw === 'sudah_terbayar'
+      ? 'sudah_terbayar'
+      : statusRaw === 'sebagian'
+        ? 'sebagian'
+        : 'belum_terbayar';
+  const paymentsRaw = Array.isArray(raw.payments) ? raw.payments : [];
+  const payments: DebtPaymentRecord[] = paymentsRaw
+    .filter((p): p is Record<string, unknown> => Boolean(p && typeof p === 'object'))
+    .map((p) => ({
+      id: String(p.id || ''),
+      amount: Math.max(0, Math.round(Number(p.amount || 0))),
+      paidDate: String(p.paidDate || ''),
+      paymentMethod: safePaymentMethod(typeof p.paymentMethod === 'string' ? p.paymentMethod : undefined),
+      txId: String(p.txId || ''),
+      notes: typeof p.notes === 'string' ? p.notes : undefined,
+      createdBy: String(p.createdBy || ''),
+      createdByName: String(p.createdByName || ''),
+      createdAtMs: toEpochMs(p.createdAtMs),
+      updatedTz: typeof p.updatedTz === 'string' ? p.updatedTz : undefined,
+      updatedTzId: typeof p.updatedTzId === 'string' ? p.updatedTzId : undefined,
+    }));
+
+  return {
+    id: String(raw.id || id),
+    scope: raw.scope === 'khusus' ? 'khusus' : 'daily',
+    lenderName: String(raw.lenderName || ''),
+    amount: Math.max(0, Math.round(Number(raw.amount || 0))),
+    borrowDate: String(raw.borrowDate || ''),
+    paymentMethod: safePaymentMethod(typeof raw.paymentMethod === 'string' ? raw.paymentMethod : undefined),
+    status,
+    notes: typeof raw.notes === 'string' ? raw.notes : undefined,
+    borrowTxId: String(raw.borrowTxId || ''),
+    repayTxId: typeof raw.repayTxId === 'string' && raw.repayTxId ? raw.repayTxId : undefined,
+    paidDate: typeof raw.paidDate === 'string' && raw.paidDate ? raw.paidDate : undefined,
+    payments: payments.length > 0 ? payments : undefined,
+    createdBy: String(raw.createdBy || ''),
+    createdByName: String(raw.createdByName || ''),
+    createdAtMs: toEpochMs(raw.createdAt),
+    updatedBy: typeof raw.updatedBy === 'string' ? raw.updatedBy : undefined,
+    updatedByName: typeof raw.updatedByName === 'string' ? raw.updatedByName : undefined,
+    updatedAtMs: toEpochMs(raw.updatedAt),
+    updatedTz: typeof raw.updatedTz === 'string' ? raw.updatedTz : undefined,
+    updatedTzId: typeof raw.updatedTzId === 'string' ? raw.updatedTzId : undefined,
+  };
+}
+
+export interface CreateDebtFirestorePayload {
+  scope: DebtScope;
+  lenderName: string;
+  amount: number;
+  borrowDate: string;
+  paymentMethod: string;
+  notes?: string;
+}
+
+export async function createDebtInFirestore(
+  payload: CreateDebtFirestorePayload,
+  userUid: string,
+  userName: string,
+  branch: string
+): Promise<{ debtId: string; borrowTxId: string }> {
+  const cleanLender = payload.lenderName.trim().slice(0, 120);
+  const amount = Math.max(1, Math.min(999_999_999_999, Math.round(payload.amount)));
+  const scope: DebtScope = payload.scope === 'khusus' ? 'khusus' : 'daily';
+  const borrowDate = payload.borrowDate;
+  const [y, m] = borrowDate.split('-').map(Number);
+  const paymentMethod = safePaymentMethod(payload.paymentMethod);
+  const notes = (payload.notes || '').trim().slice(0, 300);
+  const suffix = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+  const debtId = sanitizeId(`debt_${suffix}`);
+  const borrowTxId = sanitizeId(
+    scope === 'khusus' ? `${DEBT_KHUSUS_TX_PREFIX}${suffix}` : `${DEBT_DAILY_TX_PREFIX}${suffix}`
+  );
+  const tz = getTzFields();
+  const safeName = (userName || 'Pegawai TIKI').trim().slice(0, 100);
+  const safeBranch = (branch || 'Agen Utama Kota Palu').trim().slice(0, 80);
+
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'transactions', borrowTxId), {
+    id: borrowTxId,
+    menuId: scope === 'khusus' ? 'keuangan-khusus' : DAILY_MENU_ID,
+    type: 'pemasukan',
+    date: borrowDate,
+    year: y,
+    month: m,
+    referenceNo: '',
+    category: 'Pinjaman / Utang',
+    description: `Pinjaman dari ${cleanLender}`.slice(0, 240),
+    amount,
+    branch: safeBranch,
+    paymentMethod,
+    status: 'tercatat',
+    notes,
+    createdBy: userUid,
+    createdByName: safeName,
+    updatedBy: userUid,
+    updatedByName: safeName,
+    ...tz,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  batch.set(doc(db, 'debts', debtId), {
+    id: debtId,
+    scope,
+    lenderName: cleanLender,
+    amount,
+    borrowDate,
+    paymentMethod,
+    status: 'belum_terbayar',
+    notes,
+    borrowTxId,
+    payments: [],
+    createdBy: userUid,
+    createdByName: safeName,
+    updatedBy: userUid,
+    updatedByName: safeName,
+    ...tz,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+    return { debtId, borrowTxId };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `debts/${debtId}`);
+  }
+}
+
+export async function addDebtPaymentInFirestore(
+  debt: DebtRecord,
+  payload: { amount: number; paidDate: string; paymentMethod: string; notes?: string },
+  userUid: string,
+  userName: string,
+  branch: string
+): Promise<void> {
+  const remaining = getDebtRemainingAmount(debt);
+  const payAmount = Math.max(1, Math.min(remaining > 0 ? remaining : debt.amount, Math.round(payload.amount)));
+  const paidDate = payload.paidDate;
+  const [y, m] = paidDate.split('-').map(Number);
+  const paymentMethod = safePaymentMethod(payload.paymentMethod);
+  const notes = (payload.notes || '').trim().slice(0, 240);
+  const suffix = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+  const paymentId = sanitizeId(`pay_${suffix}`);
+  const repayTxId = sanitizeId(
+    debt.scope === 'khusus'
+      ? `${DEBT_KHUSUS_TX_PREFIX}debt_pay_${suffix}`
+      : `${DEBT_DAILY_TX_PREFIX}debt_pay_${suffix}`
+  );
+  const tz = getTzFields();
+  const safeName = (userName || 'Pegawai TIKI').trim().slice(0, 100);
+  const safeBranch = (branch || 'Agen Utama Kota Palu').trim().slice(0, 80);
+
+  const existingPayments = getDebtPayments(debt);
+  const newPayment: DebtPaymentRecord = {
+    id: paymentId,
+    amount: payAmount,
+    paidDate,
+    paymentMethod,
+    txId: repayTxId,
+    ...(notes ? { notes } : {}),
+    createdBy: userUid,
+    createdByName: safeName,
+    createdAtMs: Date.now(),
+    ...tz,
+  };
+  const nextPayments = [...existingPayments, newPayment];
+  const nextPaidTotal = nextPayments.reduce((s, p) => s + p.amount, 0);
+  const nextStatus = computeDebtStatus(debt.amount, nextPaidTotal);
+
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'transactions', repayTxId), {
+    id: repayTxId,
+    menuId: debt.scope === 'khusus' ? 'keuangan-khusus' : DAILY_MENU_ID,
+    type: 'pengeluaran',
+    date: paidDate,
+    year: y,
+    month: m,
+    referenceNo: '',
+    category: 'Pembayaran Utang',
+    description: `${nextStatus === 'sudah_terbayar' ? 'Pelunasan' : 'Cicilan'} utang ke ${debt.lenderName}`.slice(0, 240),
+    amount: payAmount,
+    branch: safeBranch,
+    paymentMethod,
+    status: 'tercatat',
+    notes,
+    createdBy: userUid,
+    createdByName: safeName,
+    updatedBy: userUid,
+    updatedByName: safeName,
+    ...tz,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  batch.update(doc(db, 'debts', debt.id), {
+    status: nextStatus,
+    repayTxId: nextStatus === 'sudah_terbayar' ? repayTxId : debt.repayTxId || '',
+    paidDate: nextStatus === 'sudah_terbayar' ? paidDate : debt.paidDate || '',
+    payments: nextPayments,
+    updatedBy: userUid,
+    updatedByName: safeName,
+    ...tz,
+    updatedAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `debts/${debt.id}`);
+  }
+}
+
+export async function deleteDebtPaymentInFirestore(
+  debt: DebtRecord,
+  paymentId: string,
+  userUid: string,
+  userName: string
+): Promise<void> {
+  const existingPayments = getDebtPayments(debt);
+  const target = existingPayments.find((p) => p.id === paymentId);
+  if (!target) return;
+  const nextPayments = existingPayments.filter((p) => p.id !== paymentId);
+  const nextPaidTotal = nextPayments.reduce((s, p) => s + p.amount, 0);
+  const nextStatus = computeDebtStatus(debt.amount, nextPaidTotal);
+  const lastPay = nextPayments[nextPayments.length - 1];
+  const tz = getTzFields();
+  const safeName = (userName || 'Pegawai TIKI').trim().slice(0, 100);
+
+  const batch = writeBatch(db);
+  if (target.txId) {
+    batch.delete(doc(db, 'transactions', target.txId));
+  }
+  batch.update(doc(db, 'debts', debt.id), {
+    status: nextStatus,
+    repayTxId: nextStatus === 'sudah_terbayar' ? lastPay?.txId || '' : '',
+    paidDate: nextStatus === 'sudah_terbayar' ? lastPay?.paidDate || '' : '',
+    payments: nextPayments,
+    updatedBy: userUid,
+    updatedByName: safeName,
+    ...tz,
+    updatedAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `debts/${debt.id}`);
+  }
+}
+
+export async function updateDebtStatusInFirestore(
+  debt: DebtRecord,
+  nextStatus: DebtStatus,
+  paidDate: string | undefined,
+  userUid: string,
+  userName: string,
+  branch: string
+): Promise<void> {
+  const tz = getTzFields();
+  const safeName = (userName || 'Pegawai TIKI').trim().slice(0, 100);
+  const safeBranch = (branch || 'Agen Utama Kota Palu').trim().slice(0, 80);
+  const batch = writeBatch(db);
+
+  if (nextStatus === 'sudah_terbayar') {
+    const remaining = getDebtRemainingAmount(debt);
+    const existingPayments = getDebtPayments(debt);
+    const effectivePaidDate = paidDate || debt.paidDate || debt.borrowDate;
+    const [y, m] = effectivePaidDate.split('-').map(Number);
+
+    if (remaining > 0) {
+      const suffix = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+      const repayTxId = sanitizeId(
+        debt.scope === 'khusus'
+          ? `${DEBT_KHUSUS_TX_PREFIX}debt_pay_${suffix}`
+          : `${DEBT_DAILY_TX_PREFIX}debt_pay_${suffix}`
+      );
+      batch.set(doc(db, 'transactions', repayTxId), {
+        id: repayTxId,
+        menuId: debt.scope === 'khusus' ? 'keuangan-khusus' : DAILY_MENU_ID,
+        type: 'pengeluaran',
+        date: effectivePaidDate,
+        year: y,
+        month: m,
+        referenceNo: '',
+        category: 'Pembayaran Utang',
+        description: `Pelunasan utang ke ${debt.lenderName}`.slice(0, 240),
+        amount: remaining,
+        branch: safeBranch,
+        paymentMethod: safePaymentMethod(debt.paymentMethod),
+        status: 'tercatat',
+        notes: debt.notes || '',
+        createdBy: userUid,
+        createdByName: safeName,
+        updatedBy: userUid,
+        updatedByName: safeName,
+        ...tz,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      const nextPayments: DebtPaymentRecord[] = [
+        ...existingPayments,
+        {
+          id: sanitizeId(`pay_${suffix}`),
+          amount: remaining,
+          paidDate: effectivePaidDate,
+          paymentMethod: safePaymentMethod(debt.paymentMethod),
+          txId: repayTxId,
+          createdBy: userUid,
+          createdByName: safeName,
+          createdAtMs: Date.now(),
+          ...tz,
+        },
+      ];
+      batch.update(doc(db, 'debts', debt.id), {
+        status: 'sudah_terbayar',
+        repayTxId,
+        paidDate: effectivePaidDate,
+        payments: nextPayments,
+        updatedBy: userUid,
+        updatedByName: safeName,
+        ...tz,
+        updatedAt: serverTimestamp(),
+      });
+    } else if (getDebtPaidAmount(debt) >= debt.amount) {
+      batch.update(doc(db, 'debts', debt.id), {
+        status: 'sudah_terbayar',
+        paidDate: effectivePaidDate,
+        updatedBy: userUid,
+        updatedByName: safeName,
+        ...tz,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } else {
+    const existingPayments = getDebtPayments(debt);
+    const txIds = new Set<string>();
+    if (debt.repayTxId) txIds.add(debt.repayTxId);
+    for (const p of existingPayments) {
+      if (p.txId) txIds.add(p.txId);
+    }
+    for (const tid of txIds) {
+      batch.delete(doc(db, 'transactions', tid));
+    }
+    batch.update(doc(db, 'debts', debt.id), {
+      status: 'belum_terbayar',
+      repayTxId: '',
+      paidDate: '',
+      payments: [],
+      updatedBy: userUid,
+      updatedByName: safeName,
+      ...tz,
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `debts/${debt.id}`);
+  }
+}
+
+export async function deleteDebtInFirestore(debt: DebtRecord): Promise<void> {
+  const batch = writeBatch(db);
+  batch.delete(doc(db, 'debts', debt.id));
+  const txIds = new Set<string>();
+  if (debt.borrowTxId) txIds.add(debt.borrowTxId);
+  if (debt.repayTxId) txIds.add(debt.repayTxId);
+  for (const p of getDebtPayments(debt)) {
+    if (p.txId) txIds.add(p.txId);
+  }
+  for (const tid of txIds) {
+    batch.delete(doc(db, 'transactions', tid));
+  }
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `debts/${debt.id}`);
+  }
+}
+
+// ---------- Cloud Accounts & Avatars (No passwordHash ever stored in Firestore) ----------
+
+export interface CloudAvatarEntry {
+  id: string;
+  googleUid?: string;
+  avatarUrl: string;
+}
+
+const VALID_RASTER_DATA_URL = /^data:image\/(jpeg|jpg|png|webp);base64,/i;
+
+function buildCloudAccountPayload(account: AppSessionUser): Record<string, unknown> {
+  const safeId = sanitizeId(account.id);
+  const safeUsername = account.username
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]/g, '')
+    .slice(0, 32);
+  const hasCustomAvatar = Boolean(
+    account.avatarUrl && VALID_RASTER_DATA_URL.test(account.avatarUrl) && account.avatarUrl.length <= 400_000
+  );
+
+  const payload: Record<string, unknown> = {
+    id: safeId,
+    username: safeUsername.length >= 3 ? safeUsername : `user_${safeId.slice(0, 12)}`,
+    displayName: (account.displayName || account.username || 'Pegawai TIKI').trim().slice(0, 100),
+    role: account.role === 'direktur' ? 'direktur' : account.role === 'admin' ? 'admin' : 'karyawan',
+    status:
+      account.status === 'approved' ||
+      account.status === 'rejected' ||
+      account.status === 'revoked'
+        ? account.status
+        : 'pending',
+    hasCustomAvatar,
+    branch: (account.branch || 'Agen Utama Kota Palu').trim().slice(0, 80),
+    department: (account.department || 'Operasional Cabang').trim().slice(0, 80),
+    createdAt: (account.createdAt || new Date().toISOString()).slice(0, 64),
+    updatedAt: (account.updatedAt || new Date().toISOString()).slice(0, 64),
+    syncedAt: serverTimestamp(),
+  };
+
+  if (account.googleUid) payload.googleUid = account.googleUid.slice(0, 128);
+  if (account.googleEmail) payload.googleEmail = account.googleEmail.slice(0, 160);
+  if (account.googleAvatarUrl && account.googleAvatarUrl.length <= 500) {
+    payload.googleAvatarUrl = account.googleAvatarUrl;
+  }
+  if (account.approvedAt) payload.approvedAt = account.approvedAt.slice(0, 64);
+  if (account.approvedBy) payload.approvedBy = account.approvedBy.slice(0, 100);
+  if (account.rejectedReason) payload.rejectedReason = account.rejectedReason.slice(0, 240);
+  if (typeof account.isBuiltIn === 'boolean') payload.isBuiltIn = account.isBuiltIn;
+
+  const allowedMenus = Array.isArray(account.allowedMenus)
+    ? account.allowedMenus.filter((m): m is LockableMenuRoute =>
+        ['dashboard', 'sub_agen', 'khusus', 'monthly', 'annual'].includes(m)
+      )
+    : [];
+  payload.allowedMenus = allowedMenus.slice(0, 10);
+
+  if (Array.isArray(account.menuRequests)) {
+    payload.menuRequests = account.menuRequests.slice(0, 20).map((r) => ({
+      route: r.route,
+      status: r.status,
+      requestedAt: r.requestedAt,
+      ...(r.reason ? { reason: String(r.reason).slice(0, 200) } : {}),
+      ...(r.decidedAt ? { decidedAt: r.decidedAt } : {}),
+      ...(r.decidedBy ? { decidedBy: String(r.decidedBy).slice(0, 100) } : {}),
+    }));
+  }
+
+  if (account.fullAccessRequest && typeof account.fullAccessRequest === 'object') {
+    const f = account.fullAccessRequest;
+    payload.fullAccessRequest = {
+      status: f.status,
+      requestedAt: f.requestedAt,
+      ...(f.reason ? { reason: String(f.reason).slice(0, 200) } : {}),
+      ...(f.decidedAt ? { decidedAt: f.decidedAt } : {}),
+      ...(f.decidedBy ? { decidedBy: String(f.decidedBy).slice(0, 100) } : {}),
+    };
+  }
+
+  if (account.preferences && typeof account.preferences === 'object') {
+    const cleanPrefs: Record<string, unknown> = {};
+    if (typeof account.preferences.defaultPaymentMethod === 'string') {
+      cleanPrefs.defaultPaymentMethod = account.preferences.defaultPaymentMethod;
+    }
+    if (typeof account.preferences.autoSyncCorporateNotes === 'boolean') {
+      cleanPrefs.autoSyncCorporateNotes = account.preferences.autoSyncCorporateNotes;
+    }
+    if (typeof account.preferences.weatherThemeEnabled === 'boolean') {
+      cleanPrefs.weatherThemeEnabled = account.preferences.weatherThemeEnabled;
+    }
+    payload.preferences = cleanPrefs;
+  }
+
+  return payload;
+}
+
+export async function syncCloudAccountToFirestore(
+  account: AppSessionUser,
+  options?: { syncAvatar?: boolean; avatarOverride?: string | null; isCreateAllowed?: boolean }
+): Promise<void> {
+  const safeId = sanitizeId(account.id);
+  const path = `appAccounts/${safeId}`;
+  try {
+    const ref = doc(db, 'appAccounts', safeId);
+    const payload = buildCloudAccountPayload(account);
+    if (options?.avatarOverride !== undefined) {
+      payload.hasCustomAvatar = Boolean(
+        options.avatarOverride &&
+          VALID_RASTER_DATA_URL.test(options.avatarOverride) &&
+          options.avatarOverride.length <= 400_000
+      );
+    }
+
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      const existingData = snap.data() as Record<string, unknown>;
+      // Keep original createdAt immutable for security rules
+      const updatePayload: Record<string, unknown> = {
+        ...payload,
+        createdAt:
+          typeof existingData.createdAt === 'string' && existingData.createdAt
+            ? existingData.createdAt
+            : payload.createdAt,
+      };
+      delete updatePayload.id;
+      await updateDoc(ref, updatePayload);
+    } else if (options?.isCreateAllowed !== false) {
+      await setDoc(ref, payload);
+    }
+
+    if (options?.syncAvatar) {
+      const targetAvatar =
+        options.avatarOverride !== undefined ? options.avatarOverride : account.avatarUrl;
+      const avatarRef = doc(db, 'accountAvatars', safeId);
+      if (
+        targetAvatar &&
+        VALID_RASTER_DATA_URL.test(targetAvatar) &&
+        targetAvatar.length <= 400_000
+      ) {
+        const avatarPayload: Record<string, unknown> = {
+          id: safeId,
+          avatarUrl: targetAvatar,
+          updatedAt: serverTimestamp(),
+        };
+        if (account.googleUid) avatarPayload.googleUid = account.googleUid.slice(0, 128);
+        await setDoc(avatarRef, avatarPayload);
+      } else {
+        try {
+          await deleteDoc(avatarRef);
+        } catch {
+          // Ignore missing avatar doc
+        }
+      }
+    }
+  } catch (err) {
+    // Do not crash UX if rules aren't yet deployed or non-admin tries syncing an unlinked record
+    console.warn(`[cloud-sync] failed syncing ${path}:`, err);
+  }
+}
+
+export async function deleteCloudAccountFromFirestore(accountId: string): Promise<void> {
+  const safeId = sanitizeId(accountId);
+  try {
+    await deleteDoc(doc(db, 'appAccounts', safeId));
+  } catch (err) {
+    console.warn('[cloud-sync] failed deleting appAccount:', err);
+  }
+  try {
+    await deleteDoc(doc(db, 'accountAvatars', safeId));
+  } catch {
+    // Ignore missing avatar doc
+  }
+  try {
+    await deleteDoc(doc(db, 'accountCredentials', safeId));
+  } catch {
+    // Ignore missing credential doc or built-in protection
+  }
+}
+
+export async function fetchAllCloudAccountsForAdmin(): Promise<AppSessionUser[]> {
+  try {
+    const snap = await getDocs(query(collection(db, 'appAccounts'), limit(200)));
+    return snap.docs.map((d) => d.data() as AppSessionUser);
+  } catch (err) {
+    console.warn('[cloud-sync] failed listing appAccounts:', err);
+    return [];
+  }
+}
+
+export async function fetchAllCloudAvatarsFromFirestore(): Promise<CloudAvatarEntry[]> {
+  try {
+    const snap = await getDocs(query(collection(db, 'accountAvatars'), limit(200)));
+    return snap.docs
+      .map((d) => d.data() as Record<string, unknown>)
+      .filter(
+        (d) =>
+          typeof d.id === 'string' &&
+          typeof d.avatarUrl === 'string' &&
+          VALID_RASTER_DATA_URL.test(d.avatarUrl)
+      )
+      .map((d) => ({
+        id: String(d.id),
+        googleUid: typeof d.googleUid === 'string' ? d.googleUid : undefined,
+        avatarUrl: String(d.avatarUrl),
+      }));
+  } catch (err) {
+    console.warn('[cloud-sync] failed listing accountAvatars:', err);
+    return [];
+  }
+}
+
+// ---------- Cloud Trash / Riwayat Hapus (5-day retention + atomic restore) ----------
+
+const TRASH_RETENTION_MS = 5 * 24 * 60 * 60 * 1000;
+
+function stripFirestoreValues(value: unknown): unknown {
+  if (value === null || value === undefined) return undefined;
+  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return value
+      .map((item) => stripFirestoreValues(item))
+      .filter((item) => item !== undefined);
+  }
+  if (typeof value === 'object') {
+    if ('toMillis' in value && typeof (value as { toMillis?: () => number }).toMillis === 'function') {
+      return (value as { toMillis: () => number }).toMillis();
+    }
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (k === 'createdAt' || k === 'updatedAt' || k === 'syncedAt') continue;
+      const cleaned = stripFirestoreValues(v);
+      if (cleaned !== undefined) out[k] = cleaned;
+    }
+    return out;
+  }
+  return undefined;
+}
+
+function classifyTxSource(tx: FinancialTransaction): {
+  sourceMenu: TrashSourceMenu;
+  sourceLabel: string;
+} {
+  const idLower = (tx.id || '').toLowerCase();
+  const catLower = (tx.category || '').trim().toLowerCase();
+  const descLower = (tx.description || '').trim().toLowerCase();
+  const isPinnedCorp =
+    idLower.startsWith('daily_pin_') && idLower.endsWith('_pengiriman_corporate');
+  const isPinnedCod =
+    idLower.startsWith('daily_pin_') && idLower.endsWith('_pengiriman_cod');
+
+  if (
+    !isPinnedCorp &&
+    (catLower === 'pengiriman corporate' ||
+      catLower === 'pemasukan pengiriman corporate' ||
+      descLower === 'pengiriman corporate' ||
+      descLower === 'pemasukan pengiriman corporate')
+  ) {
+    return { sourceMenu: 'corporate', sourceLabel: 'Pengiriman Corporate' };
+  }
+  if (
+    !isPinnedCod &&
+    (catLower === 'pengiriman cod' ||
+      catLower === 'pemasukan pengiriman cod' ||
+      descLower === 'pengiriman cod' ||
+      descLower === 'pemasukan pengiriman cod')
+  ) {
+    return { sourceMenu: 'cod', sourceLabel: 'Pengiriman COD' };
+  }
+  if (isMonthlyDirectorTransaction(tx)) {
+    return { sourceMenu: 'khusus', sourceLabel: 'Keuangan Khusus' };
+  }
+  return { sourceMenu: 'daily', sourceLabel: 'Laporan Harian' };
+}
+
+export async function deleteTransactionToTrashInFirestore(
+  tx: FinancialTransaction,
+  userUid: string,
+  userName: string
+): Promise<string> {
+  const nowMs = Date.now();
+  const tz = getTzFields();
+  const trashId = sanitizeId(
+    `trash_${nowMs.toString(36)}_${Math.random().toString(36).slice(2, 7)}`
+  );
+  const { sourceMenu, sourceLabel } = classifyTxSource(tx);
+  const cleanSnap = (stripFirestoreValues(tx) || {}) as Record<string, unknown>;
+
+  const trashDoc: Record<string, unknown> = {
+    id: trashId,
+    entityType: 'transaction',
+    sourceMenu,
+    sourceLabel,
+    entityId: tx.id,
+    dateISO: (tx.date || '').slice(0, 10),
+    title: String(tx.description || tx.category || 'Transaksi').slice(0, 240),
+    category: String(tx.category || '').slice(0, 80),
+    amount: Math.max(0, Math.round(Number(tx.amount || 0))),
+    txType: tx.type === 'pemasukan' ? 'pemasukan' : 'pengeluaran',
+    paymentMethod: String(tx.paymentMethod || '').slice(0, 60),
+    notes: String(tx.notes || '').slice(0, 500),
+    snapshot: cleanSnap,
+    deletedBy: userUid,
+    deletedByName: (userName || 'Pegawai TIKI').trim().slice(0, 100),
+    deletedAtMs: nowMs,
+    deletedTz: tz.updatedTz,
+    deletedTzId: tz.updatedTzId,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  if (tx.resi) trashDoc.resi = tx.resi.slice(0, 60);
+
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'trashItems', trashId), trashDoc);
+  batch.delete(doc(db, 'transactions', tx.id));
+
+  try {
+    await batch.commit();
+    return trashId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `trashItems/${trashId}`);
+  }
+}
+
+export async function deleteDebtToTrashInFirestore(
+  debt: DebtRecord,
+  relatedTxs: FinancialTransaction[],
+  userUid: string,
+  userName: string
+): Promise<string> {
+  const nowMs = Date.now();
+  const tz = getTzFields();
+  const trashId = sanitizeId(
+    `trash_${nowMs.toString(36)}_${Math.random().toString(36).slice(2, 7)}`
+  );
+  const txIds = new Set<string>();
+  if (debt.borrowTxId) txIds.add(debt.borrowTxId);
+  if (debt.repayTxId) txIds.add(debt.repayTxId);
+  for (const p of getDebtPayments(debt)) {
+    if (p.txId) txIds.add(p.txId);
+  }
+  const matchedRelated = relatedTxs
+    .filter((t) => txIds.has(t.id))
+    .map((t) => (stripFirestoreValues(t) || {}) as Record<string, unknown>);
+
+  const trashDoc: Record<string, unknown> = {
+    id: trashId,
+    entityType: 'debt',
+    sourceMenu: debt.scope === 'khusus' ? 'khusus' : 'utang',
+    sourceLabel: debt.scope === 'khusus' ? 'Utang Keuangan Khusus' : 'Utang Harian',
+    entityId: debt.id,
+    dateISO: (debt.borrowDate || '').slice(0, 10),
+    title: String(debt.lenderName || 'Pinjaman / Utang').slice(0, 240),
+    category: debt.scope === 'khusus' ? 'Utang Khusus' : 'Utang Harian',
+    amount: Math.max(0, Math.round(Number(debt.amount || 0))),
+    txType: 'pemasukan',
+    paymentMethod: String(debt.paymentMethod || '').slice(0, 60),
+    notes: String(debt.notes || '').slice(0, 500),
+    snapshot: (stripFirestoreValues(debt) || {}) as Record<string, unknown>,
+    relatedSnapshots: matchedRelated,
+    deletedBy: userUid,
+    deletedByName: (userName || 'Pegawai TIKI').trim().slice(0, 100),
+    deletedAtMs: nowMs,
+    deletedTz: tz.updatedTz,
+    deletedTzId: tz.updatedTzId,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'trashItems', trashId), trashDoc);
+  batch.delete(doc(db, 'debts', debt.id));
+  for (const tid of txIds) {
+    batch.delete(doc(db, 'transactions', tid));
+  }
+
+  try {
+    await batch.commit();
+    return trashId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `trashItems/${trashId}`);
+  }
+}
+
+export function hydrateTrashItemFromFirestore(id: string, raw: Record<string, unknown>): TrashItem {
+  const sourceMenuRaw = String(raw.sourceMenu || 'daily');
+  const sourceMenu: TrashSourceMenu =
+    sourceMenuRaw === 'corporate' ||
+    sourceMenuRaw === 'cod' ||
+    sourceMenuRaw === 'khusus' ||
+    sourceMenuRaw === 'utang'
+      ? sourceMenuRaw
+      : 'daily';
+  return {
+    id: String(raw.id || id),
+    entityType: raw.entityType === 'debt' ? 'debt' : 'transaction',
+    sourceMenu,
+    sourceLabel: String(raw.sourceLabel || 'Laporan Harian'),
+    entityId: String(raw.entityId || ''),
+    dateISO: String(raw.dateISO || ''),
+    title: String(raw.title || 'Data'),
+    category: typeof raw.category === 'string' ? raw.category : undefined,
+    amount: Math.max(0, Math.round(Number(raw.amount || 0))),
+    txType: raw.txType === 'pemasukan' ? 'pemasukan' : 'pengeluaran',
+    paymentMethod: typeof raw.paymentMethod === 'string' ? raw.paymentMethod : undefined,
+    notes: typeof raw.notes === 'string' ? raw.notes : undefined,
+    resi: typeof raw.resi === 'string' ? raw.resi : undefined,
+    snapshot:
+      raw.snapshot && typeof raw.snapshot === 'object'
+        ? (raw.snapshot as Record<string, unknown>)
+        : {},
+    relatedSnapshots: Array.isArray(raw.relatedSnapshots)
+      ? (raw.relatedSnapshots as Record<string, unknown>[])
+      : undefined,
+    deletedBy: String(raw.deletedBy || ''),
+    deletedByName: String(raw.deletedByName || ''),
+    deletedAtMs: Number(raw.deletedAtMs || 0),
+    deletedTz: typeof raw.deletedTz === 'string' ? raw.deletedTz : undefined,
+    deletedTzId: typeof raw.deletedTzId === 'string' ? raw.deletedTzId : undefined,
+    restoredBy: typeof raw.restoredBy === 'string' ? raw.restoredBy : undefined,
+    restoredByName: typeof raw.restoredByName === 'string' ? raw.restoredByName : undefined,
+    restoredAtMs: typeof raw.restoredAtMs === 'number' ? raw.restoredAtMs : undefined,
+    restoredTz: typeof raw.restoredTz === 'string' ? raw.restoredTz : undefined,
+    restoredTzId: typeof raw.restoredTzId === 'string' ? raw.restoredTzId : undefined,
+  };
+}
+
+export async function fetchTrashItemsFromFirestore(canSeeKhusus: boolean): Promise<TrashItem[]> {
+  try {
+    const q = canSeeKhusus
+      ? query(collection(db, 'trashItems'), limit(300))
+      : query(
+          collection(db, 'trashItems'),
+          where('sourceMenu', 'in', ['daily', 'corporate', 'cod', 'utang']),
+          limit(300)
+        );
+    const snap = await getDocs(q);
+    const cutoff = Date.now() - TRASH_RETENTION_MS;
+    return snap.docs
+      .map((d) => hydrateTrashItemFromFirestore(d.id, d.data() as Record<string, unknown>))
+      .filter((item) => item.restoredAtMs || item.deletedAtMs >= cutoff)
+      .sort((a, b) => b.deletedAtMs - a.deletedAtMs);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'trashItems');
+  }
+}
+
+function sanitizeRestoredTxDoc(
+  raw: Record<string, unknown>,
+  restoreAudit: Record<string, unknown>
+): Record<string, unknown> {
+  const date = typeof raw.date === 'string' ? raw.date : '';
+  const [y, m] = date.split('-').map(Number);
+  const id = sanitizeId(String(raw.id || `tx_${Date.now().toString(36)}`));
+  const out: Record<string, unknown> = {
+    id,
+    menuId: sanitizeId(String(raw.menuId || DAILY_MENU_ID)),
+    type: raw.type === 'pemasukan' ? 'pemasukan' : 'pengeluaran',
+    date,
+    year: Number.isFinite(raw.year) ? Number(raw.year) : y || new Date().getFullYear(),
+    month: Number.isFinite(raw.month) ? Number(raw.month) : m || 1,
+    referenceNo: String(raw.referenceNo || '').slice(0, 60),
+    category: String(raw.category || 'Lain-lain').slice(0, 80),
+    description: String(raw.description || raw.category || 'Transaksi').slice(0, 240),
+    amount: Math.max(1, Math.min(999_999_999_999, Math.round(Number(raw.amount || 1)))),
+    branch: String(raw.branch || 'Agen Utama Kota Palu').slice(0, 80),
+    paymentMethod: safePaymentMethod(typeof raw.paymentMethod === 'string' ? raw.paymentMethod : undefined),
+    status:
+      raw.status === 'terverifikasi' || raw.status === 'pending' ? raw.status : 'tercatat',
+    notes: String(raw.notes || '').slice(0, 400),
+    createdBy: sanitizeId(String(raw.createdBy || restoreAudit.restoredBy || 'restored')),
+    createdByName: String(raw.createdByName || restoreAudit.restoredByName || 'Pegawai TIKI').slice(0, 100),
+    ...restoreAudit,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  for (const key of ['companyId', 'resi', 'refNo', 'puNo', 'recipient', 'destination', 'serviceType', 'updatedBy', 'updatedByName', 'updatedTz', 'updatedTzId']) {
+    if (typeof raw[key] === 'string') out[key] = raw[key];
+  }
+  for (const key of ['weightKg', 'pcs', 'grossCost', 'surcharge', 'packing', 'insurance', 'disc5', 'disc10']) {
+    if (typeof raw[key] === 'number' && Number.isFinite(raw[key])) out[key] = raw[key];
+  }
+  return out;
+}
+
+export async function restoreTrashItemInFirestore(
+  item: TrashItem,
+  userUid: string,
+  userName: string
+): Promise<TrashItem> {
+  const nowMs = Date.now();
+  const tz = getTzFields();
+  const safeName = (userName || 'Pegawai TIKI').trim().slice(0, 100);
+  const restoreAudit = {
+    restoredBy: userUid,
+    restoredByName: safeName,
+    restoredAtMs: nowMs,
+    restoredTz: tz.updatedTz,
+    restoredTzId: tz.updatedTzId,
+  };
+
+  const batch = writeBatch(db);
+  if (item.entityType === 'debt') {
+    const snap = item.snapshot || {};
+    const debtId = sanitizeId(item.entityId || String(snap.id || ''));
+    const debtDoc: Record<string, unknown> = {
+      id: debtId,
+      scope: snap.scope === 'khusus' ? 'khusus' : 'daily',
+      lenderName: String(snap.lenderName || item.title || 'Pinjaman').slice(0, 120),
+      amount: Math.max(1, Math.min(999_999_999_999, Math.round(Number(snap.amount || item.amount || 1)))),
+      borrowDate: String(snap.borrowDate || item.dateISO || '').slice(0, 10),
+      paymentMethod: safePaymentMethod(typeof snap.paymentMethod === 'string' ? snap.paymentMethod : undefined),
+      status:
+        snap.status === 'sudah_terbayar' || snap.status === 'sebagian'
+          ? snap.status
+          : 'belum_terbayar',
+      notes: String(snap.notes || '').slice(0, 300),
+      borrowTxId: sanitizeId(String(snap.borrowTxId || `${DEBT_DAILY_TX_PREFIX}${debtId}`)),
+      payments: Array.isArray(snap.payments) ? snap.payments : [],
+      createdBy: sanitizeId(String(snap.createdBy || userUid)),
+      createdByName: String(snap.createdByName || safeName).slice(0, 100),
+      ...restoreAudit,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    if (typeof snap.repayTxId === 'string' && snap.repayTxId) {
+      debtDoc.repayTxId = sanitizeId(snap.repayTxId);
+    }
+    if (typeof snap.paidDate === 'string' && snap.paidDate) {
+      debtDoc.paidDate = snap.paidDate.slice(0, 10);
+    }
+    batch.set(doc(db, 'debts', debtId), debtDoc);
+
+    for (const rSnap of item.relatedSnapshots || []) {
+      const rTx = sanitizeRestoredTxDoc(rSnap, restoreAudit);
+      batch.set(doc(db, 'transactions', String(rTx.id)), rTx);
+    }
+  } else {
+    const txDoc = sanitizeRestoredTxDoc(item.snapshot || {}, restoreAudit);
+    batch.set(doc(db, 'transactions', String(txDoc.id)), txDoc);
+  }
+
+  batch.update(doc(db, 'trashItems', item.id), {
+    ...restoreAudit,
+    updatedAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+    return { ...item, ...restoreAudit };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `trashItems/${item.id}`);
+  }
+}
+
+export async function deleteTrashPermanentInFirestore(trashId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'trashItems', trashId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `trashItems/${trashId}`);
+  }
+}
+
+export async function emptyTrashInFirestore(items: TrashItem[]): Promise<number> {
+  const targets = items.filter((i) => !i.restoredAtMs);
+  if (targets.length === 0) return 0;
+  const batch = writeBatch(db);
+  for (const item of targets.slice(0, 450)) {
+    batch.delete(doc(db, 'trashItems', item.id));
+  }
+  try {
+    await batch.commit();
+    return targets.length;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, 'trashItems');
   }
 }
 

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   collection,
-  limit,
+  doc,
   onSnapshot,
   query,
   where,
@@ -20,6 +20,8 @@ import {
   Send,
   RefreshCw,
   XCircle,
+  CloudOff,
+  Crown,
 } from 'lucide-react';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -39,17 +41,40 @@ import { GuideView } from './components/GuideView';
 import { TrashView } from './components/TrashView';
 import { AccountApprovalsModal } from './components/AccountApprovalsModal';
 import { ProfilePhotoModal } from './components/ProfilePhotoModal';
+import { SwitchAccountModal } from './components/SwitchAccountModal';
+import { ManageAccountModal } from './components/ManageAccountModal';
+import type { SwitchAccountEntry } from './lib/rememberedAccounts';
 import { HolidayBannerStrip } from './components/HolidayDecorations';
 import { ThemeAmbientBackdrop, ThemeBottomShowcase } from './components/ThemeShellDecorations';
 import { LiveClockWeatherWidget } from './components/LiveClockWeatherWidget';
 import { TikiLogo } from './components/TikiLogo';
 import { TikiMascotSvg } from './components/TikiMascotSvg';
+import { MarqueeText } from './components/MarqueeText';
+import { WelcomeSplashOverlay } from './components/WelcomeSplashOverlay';
 import { useLiveWeatherClock } from './hooks/useLiveWeatherClock';
 import { getActiveHolidayTheme, getRouteMotionClass } from './lib/holidayTheme';
 import { setReportDownloaderName } from './lib/reportCanvasTheme';
 import { db } from './lib/firebase';
 import { getTodayISO } from './lib/formatters';
-import { sortTransactionsDesc } from './lib/firestoreService';
+import {
+  addCustomCategoryInFirestore,
+  addCustomSubAgenInFirestore,
+  addDebtPaymentInFirestore,
+  createCorporateCompany,
+  createDebtInFirestore,
+  createTransaction,
+  deleteCorporateCompany,
+  deleteCustomSubAgenInFirestore,
+  deleteDebtPaymentInFirestore,
+  deleteDebtToTrashInFirestore,
+  deleteTransactionToTrashInFirestore,
+  hydrateFirestoreDebt,
+  sortTransactionsDesc,
+  updateCorporateCompany,
+  updateDebtStatusInFirestore,
+  updateTransaction,
+  updateTransactionStatus,
+} from './lib/firestoreService';
 import {
   addCustomCategoryServer,
   addDebtPaymentServer,
@@ -146,6 +171,7 @@ function LockedMenuRequestCard({
     sessionUser,
     requestMenuAccess,
     cancelMenuRequest,
+    requestFullAccess,
     refreshSessionUser,
   } = useAuth();
   const [reason, setReason] = useState('');
@@ -159,6 +185,7 @@ function LockedMenuRequestCard({
   const existingReq = (sessionUser?.menuRequests || []).find((r) => r.route === route);
   const isPending = existingReq?.status === 'pending';
   const isRejected = existingReq?.status === 'rejected';
+  const fullAccessPending = sessionUser?.fullAccessRequest?.status === 'pending';
 
   const handleSubmit = async () => {
     setBusy(true);
@@ -310,6 +337,38 @@ function LockedMenuRequestCard({
           </>
         )}
 
+        <div className="pt-3 border-t border-slate-100">
+          {fullAccessPending ? (
+            <div className="rounded-lg bg-purple-50 border border-purple-200 px-3 py-2 text-[11px] font-semibold text-purple-900 flex items-center justify-center gap-1.5">
+              <Clock className="w-3.5 h-3.5 text-purple-600 shrink-0" />
+              <span>Pengajuan Akses Penuh (Setara Direktur) sedang menunggu persetujuan.</span>
+            </div>
+          ) : (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={async () => {
+                setBusy(true);
+                try {
+                  const res = await requestFullAccess(reason);
+                  if (!res.ok) {
+                    onToast(res.error || 'Gagal mengajukan akses penuh.', 'error');
+                    return;
+                  }
+                  setReason('');
+                  onToast('Pengajuan akses penuh (Setara Direktur) telah dikirim ke Direktur / Admin.');
+                } finally {
+                  setBusy(false);
+                }
+              }}
+              className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-bold rounded-lg border border-purple-300 bg-purple-50 hover:bg-purple-100 text-purple-900 cursor-pointer disabled:opacity-50 transition-colors"
+            >
+              <Crown className="w-3.5 h-3.5 text-purple-700" />
+              Ajukan Akses Penuh (Setara Direktur)
+            </button>
+          )}
+        </div>
+
         <div className="pt-2 border-t border-slate-100 text-center">
           <button
             type="button"
@@ -329,6 +388,10 @@ function WorkspaceShell() {
     sessionUser,
     firebaseUser,
     firebaseLinked,
+    cloudSyncBusy,
+    googleAutoLinkStatus,
+    googleAutoLinkMessage,
+    syncAllCloud,
     profile,
     role,
     isAdmin,
@@ -340,6 +403,8 @@ function WorkspaceShell() {
     refreshPendingCount,
     refreshSessionUser,
     refreshAvatars,
+    reconcileAccountsFromCloud,
+    syncAccountToCloud,
     signOutUser,
   } = useAuth();
 
@@ -354,6 +419,10 @@ function WorkspaceShell() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [approvalsOpen, setApprovalsOpen] = useState(false);
   const [profilePhotoOpen, setProfilePhotoOpen] = useState(false);
+  const [switchAccountOpen, setSwitchAccountOpen] = useState(false);
+  const [switchAccountMode, setSwitchAccountMode] = useState<'list' | 'add'>('list');
+  const [switchAccountTarget, setSwitchAccountTarget] = useState<SwitchAccountEntry | null>(null);
+  const [manageAccountOpen, setManageAccountOpen] = useState(false);
   const [liveAccountsTick, setLiveAccountsTick] = useState(0);
   const [liveTrashTick, setLiveTrashTick] = useState(0);
   const liveWeather = useLiveWeatherClock();
@@ -378,6 +447,7 @@ function WorkspaceShell() {
   sessionUserIdRef.current = sessionUser?.id || null;
   const isManagerRef = useRef<boolean>(isDirektur || isAdmin);
   isManagerRef.current = isDirektur || isAdmin;
+  const cloudAccountSyncedForRef = useRef<string | null>(null);
 
   const showToast = useCallback((message: string, tone: 'success' | 'error' = 'success') => {
     setToast({ message, tone });
@@ -498,23 +568,21 @@ function WorkspaceShell() {
     [sessionUser, selectedYear]
   );
 
-  // Optional read-only listener for legacy Firestore menu metadata (categories) if linked
+  // Primary Firestore real-time listeners when Google Cloud is linked (Option 2: permanent cloud storage)
   useEffect(() => {
     if (!authReady || !sessionUser || !firebaseLinked) {
       setDailyMenu(null);
       return;
     }
-    const q = query(
-      collection(db, 'menus'),
-      where('id', '==', DAILY_MENU_ID),
-      limit(1)
-    );
 
-    const unsubscribe = onSnapshot(
-      q,
+    setTxLoading(true);
+    setSyncError(null);
+
+    const unsubMenus = onSnapshot(
+      doc(db, 'menus', DAILY_MENU_ID),
       (snap) => {
-        if (!snap.empty) {
-          setDailyMenu(snap.docs[0].data() as FinanceMenu);
+        if (snap.exists()) {
+          setDailyMenu(snap.data() as FinanceMenu);
         } else {
           setDailyMenu(null);
         }
@@ -523,10 +591,123 @@ function WorkspaceShell() {
         setDailyMenu(null);
       }
     );
-    return unsubscribe;
-  }, [authReady, sessionUser?.id, firebaseLinked]);
 
-  // Load initial snapshot whenever user or selectedYear changes
+    const unsubTx = onSnapshot(
+      query(collection(db, 'transactions'), where('year', '==', selectedYear)),
+      (snap) => {
+        const list = snap.docs.map((d) => d.data() as FinancialTransaction);
+        setTransactions(sortTransactionsDesc(list));
+        setTxLoading(false);
+        setSyncError(null);
+      },
+      (err) => {
+        setTxLoading(false);
+        setSyncError(
+          `Sinkronisasi cloud Firestore gagal (${err.message}). Pastikan Firestore Rules terbaru sudah dipublikasikan.`
+        );
+      }
+    );
+
+    const unsubCompanies = onSnapshot(
+      collection(db, 'corporateCompanies'),
+      (snap) => {
+        const list = snap.docs.map((d) => d.data() as CorporateCompany);
+        setCorporateCompanies(list.sort((a, b) => a.name.localeCompare(b.name, 'id')));
+      },
+      () => {
+        // Non-fatal; surfaced by transactions listener if rules aren't ready
+      }
+    );
+
+    const unsubDebts = onSnapshot(
+      query(collection(db, 'debts'), where('scope', 'in', ['daily', 'khusus'])),
+      (snap) => {
+        const list = snap.docs.map((d) =>
+          hydrateFirestoreDebt(d.id, d.data() as Record<string, unknown>)
+        );
+        setDebts(
+          list.sort(
+            (a, b) => b.borrowDate.localeCompare(a.borrowDate) || b.createdAtMs - a.createdAtMs
+          )
+        );
+      },
+      () => {
+        // Non-fatal
+      }
+    );
+
+    const unsubSharedLists = onSnapshot(
+      doc(db, 'sharedMeta', 'lists'),
+      (snap) => {
+        if (!snap.exists()) return;
+        const raw = snap.data() as Record<string, unknown>;
+        if (Array.isArray(raw.customDailyCategories)) {
+          setCustomDailyCategories(
+            raw.customDailyCategories.filter((c): c is string => typeof c === 'string')
+          );
+        }
+        if (Array.isArray(raw.customKhususCategories)) {
+          setCustomKhususCategories(
+            raw.customKhususCategories.filter((c): c is string => typeof c === 'string')
+          );
+        }
+        if (Array.isArray(raw.customSubAgens)) {
+          setCustomSubAgens(
+            raw.customSubAgens.filter((s): s is string => typeof s === 'string')
+          );
+        }
+      },
+      () => {
+        // Non-fatal
+      }
+    );
+
+    return () => {
+      unsubMenus();
+      unsubTx();
+      unsubCompanies();
+      unsubDebts();
+      unsubSharedLists();
+    };
+  }, [authReady, sessionUser?.id, firebaseLinked, selectedYear]);
+
+  // One-time cloud account & avatar reconciliation when Google Cloud is linked
+  useEffect(() => {
+    if (!authReady || !sessionUser || !firebaseLinked) {
+      cloudAccountSyncedForRef.current = null;
+      return;
+    }
+    const syncKey = `${sessionUser.id}:${firebaseUser?.uid || ''}:${isDirektur || isAdmin ? 'mgr' : 'staff'}`;
+    if (cloudAccountSyncedForRef.current === syncKey) return;
+    cloudAccountSyncedForRef.current = syncKey;
+
+    if (isDirektur || isAdmin) {
+      void reconcileAccountsFromCloud().then((res) => {
+        if (res.ok && res.restoredCount > 0) {
+          setLiveAccountsTick((n) => n + 1);
+          void refreshAvatars();
+          showToast(
+            `${res.restoredCount} akun terdaftar dipulihkan otomatis dari Google Cloud.`
+          );
+        }
+      });
+    } else if (sessionUser.googleUid && sessionUser.googleUid === firebaseUser?.uid) {
+      void syncAccountToCloud(sessionUser, { syncAvatar: Boolean(sessionUser.avatarUrl) });
+    }
+  }, [
+    authReady,
+    sessionUser,
+    firebaseLinked,
+    firebaseUser?.uid,
+    isDirektur,
+    isAdmin,
+    reconcileAccountsFromCloud,
+    syncAccountToCloud,
+    refreshAvatars,
+    showToast,
+  ]);
+
+  // Fallback snapshot loader when Google Cloud Firestore is not yet linked
   useEffect(() => {
     if (!authReady || !sessionUser) {
       setTransactions([]);
@@ -539,8 +720,9 @@ function WorkspaceShell() {
       setTxLoading(false);
       return;
     }
+    if (firebaseLinked) return;
     void loadServerData(false);
-  }, [authReady, sessionUser?.id, selectedYear, loadServerData]);
+  }, [authReady, sessionUser?.id, firebaseLinked, selectedYear, loadServerData]);
 
   // Live Finance real-time SSE stream: pushes every change across ALL registered accounts instantly
   useEffect(() => {
@@ -548,38 +730,39 @@ function WorkspaceShell() {
 
     const disconnect = connectLiveFinanceStream({
       onReady: ({ isReconnect }) => {
-        setSyncError(null);
-        if (isReconnect) {
+        if (!firebaseLinked) setSyncError(null);
+        if (isReconnect && !firebaseLinked) {
           void loadServerData(true);
         }
       },
       onTxUpsert: (tx) => {
-        upsertTxInState(tx);
+        if (!firebaseLinked) upsertTxInState(tx);
       },
       onTxDelete: ({ id }) => {
-        removeTxInState(id);
+        if (!firebaseLinked) removeTxInState(id);
       },
       onCompanyUpsert: (company) => {
-        upsertCompanyInState(company);
+        if (!firebaseLinked) upsertCompanyInState(company);
       },
       onCompanyDelete: ({ id }) => {
-        removeCompanyInState(id);
+        if (!firebaseLinked) removeCompanyInState(id);
       },
       onNoteUpdate: (note) => {
-        setServerDailyNotes((prev) => ({ ...prev, [note.date]: note }));
+        if (!firebaseLinked) setServerDailyNotes((prev) => ({ ...prev, [note.date]: note }));
       },
       onCategoriesUpdate: ({ scope, categories }) => {
+        if (firebaseLinked) return;
         if (scope === 'khusus') setCustomKhususCategories(categories);
         else setCustomDailyCategories(categories);
       },
       onSubAgensUpdate: ({ subAgens }) => {
-        setCustomSubAgens(subAgens);
+        if (!firebaseLinked) setCustomSubAgens(subAgens);
       },
       onDebtUpsert: (debt) => {
-        upsertDebtInState(debt);
+        if (!firebaseLinked) upsertDebtInState(debt);
       },
       onDebtDelete: ({ id }) => {
-        removeDebtInState(id);
+        if (!firebaseLinked) removeDebtInState(id);
       },
       onTrashUpdate: () => {
         setLiveTrashTick((n) => n + 1);
@@ -594,7 +777,7 @@ function WorkspaceShell() {
         }
         if (evt.targetAccountId && evt.targetAccountId === sessionUserIdRef.current) {
           void refreshSessionUser();
-          if (evt.kind === 'menu') {
+          if (evt.kind === 'menu' && !firebaseLinked) {
             void loadServerData(true);
           }
         }
@@ -602,7 +785,7 @@ function WorkspaceShell() {
       onDataRestored: () => {
         void refreshSessionUser();
         void refreshAvatars();
-        void loadServerData(true);
+        if (!firebaseLinked) void loadServerData(true);
         setLiveTrashTick((n) => n + 1);
         if (isManagerRef.current) {
           void refreshPendingCount();
@@ -615,7 +798,7 @@ function WorkspaceShell() {
     });
 
     const onVisibility = () => {
-      if (document.visibilityState === 'visible') {
+      if (document.visibilityState === 'visible' && !firebaseLinked) {
         void loadServerData(true);
       }
     };
@@ -628,6 +811,7 @@ function WorkspaceShell() {
   }, [
     authReady,
     sessionUser?.id,
+    firebaseLinked,
     loadServerData,
     upsertTxInState,
     removeTxInState,
@@ -693,9 +877,15 @@ function WorkspaceShell() {
 
   const handleDeleteTransaction = async (tx: FinancialTransaction) => {
     try {
-      await deleteTransactionServer(tx.id);
-      removeTxInState(tx.id);
-      showToast('Baris laporan berhasil dihapus.');
+      if (firebaseLinked) {
+        await deleteTransactionToTrashInFirestore(tx, effectiveUid, effectiveName);
+        setLiveTrashTick((n) => n + 1);
+        showToast('Baris laporan dipindahkan ke Riwayat Hapus cloud (bisa dipulihkan 5 hari).');
+      } else {
+        await deleteTransactionServer(tx.id);
+        removeTxInState(tx.id);
+        showToast('Baris laporan berhasil dihapus.');
+      }
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Gagal menghapus baris laporan.', 'error');
       throw err;
@@ -708,8 +898,12 @@ function WorkspaceShell() {
     paymentMethod?: PaymentMethod
   ) => {
     try {
-      const updated = await updateTransactionStatusServer(txId, status, paymentMethod);
-      upsertTxInState(updated);
+      if (firebaseLinked) {
+        await updateTransactionStatus(txId, status, effectiveUid, effectiveName, paymentMethod);
+      } else {
+        const updated = await updateTransactionStatusServer(txId, status, paymentMethod);
+        upsertTxInState(updated);
+      }
       showToast(
         status === 'terverifikasi'
           ? 'Transaksi telah diverifikasi & dikunci.'
@@ -774,6 +968,12 @@ function WorkspaceShell() {
         pendingCount={pendingCount}
         onOpenApprovals={() => setApprovalsOpen(true)}
         onEditAvatar={() => setProfilePhotoOpen(true)}
+        onOpenSwitchAccount={() => {
+          setSwitchAccountTarget(null);
+          setSwitchAccountMode('list');
+          setSwitchAccountOpen(true);
+        }}
+        onOpenManageAccount={() => setManageAccountOpen(true)}
         onSignOut={() => void signOutUser()}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
@@ -815,10 +1015,10 @@ function WorkspaceShell() {
             </button>
             <div className="min-w-0">
               <div className="text-[11px] font-medium text-slate-500 hidden sm:block">
-                Cabang Utama Kota Palu / {roleHeaderLabel} (@{sessionUser.username})
+                Agen Utama Kota Palu / {roleHeaderLabel} (@{sessionUser.username})
               </div>
-              <h1 className="text-base sm:text-lg font-bold text-slate-900 truncate">
-                {pageTitle}
+              <h1 className="text-base sm:text-lg font-bold text-slate-900 min-w-0 max-w-[42vw] sm:max-w-[320px] md:max-w-[420px]">
+                <MarqueeText>{pageTitle}</MarqueeText>
               </h1>
             </div>
           </div>
@@ -904,6 +1104,45 @@ function WorkspaceShell() {
           aria-hidden="true"
         />
 
+        {!firebaseLinked && (
+          <div className="relative z-20 bg-amber-50 border-b border-amber-200 px-4 sm:px-6 lg:px-8 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900 no-print">
+            <div className="flex items-center gap-2 min-w-0">
+              <CloudOff className="w-4 h-4 shrink-0 text-amber-600" />
+              <span className="font-medium">
+                {googleAutoLinkMessage ||
+                  'Penyimpanan cloud permanen belum terhubung. Hubungkan akun Google agar data tersimpan selamanya di Google Cloud Firestore.'}
+              </span>
+            </div>
+            <button
+              type="button"
+              disabled={googleAutoLinkStatus === 'linking' || cloudSyncBusy}
+              onClick={async () => {
+                const res = await syncAllCloud({
+                  loginHint: sessionUser.googleEmail,
+                  autoAttempt: false,
+                  forceSelectAccount: !firebaseLinked,
+                  linkServerEmail: true,
+                  reconcileAccounts: isDirektur || isAdmin,
+                });
+                if (!res.ok) {
+                  showToast(res.error || 'Gagal menghubungkan akun Google.', 'error');
+                  return;
+                }
+                showToast(
+                  res.reconciled
+                    ? `Google (${res.email || 'terverifikasi'}) & Cloud Firestore tersinkron (${res.reconciled.pushedCount} akun).`
+                    : `Akun Google (${res.email || 'terverifikasi'}) & Cloud Firestore sudah tersinkron.`
+                );
+              }}
+              className="px-3 py-1.5 rounded-lg bg-[#0040C0] hover:bg-[#002B7F] text-white font-semibold whitespace-nowrap cursor-pointer disabled:opacity-50"
+            >
+              {googleAutoLinkStatus === 'linking' || cloudSyncBusy
+                ? 'Menyinkronkan...'
+                : 'Hubungkan Akun Google'}
+            </button>
+          </div>
+        )}
+
         {syncError && (
           <div className="relative z-20 bg-red-50 border-b border-red-200 px-4 sm:px-6 lg:px-8 py-2.5 flex items-center gap-2 text-xs text-red-800 no-print">
             <AlertCircle className="w-4 h-4 shrink-0 text-red-600" />
@@ -960,17 +1199,26 @@ function WorkspaceShell() {
                   currentUserName={effectiveName}
                   defaultBranch={profile.branch}
                   isAdmin={isAdmin}
-                  firebaseLinked={false}
+                  firebaseLinked={firebaseLinked}
                   serverDailyNote={serverDailyNotes[selectedDate] || null}
                   onSaveDailyNoteServer={handleSaveDailyNoteServer}
                   onCreateRow={async (payload, customId) => {
-                    const created = await createTransactionServer(payload, customId);
-                    upsertTxInState(created);
-                    showToast('Baris harian tersimpan & langsung tersinkron live ke semua akun.');
+                    if (firebaseLinked) {
+                      await createTransaction(payload, effectiveUid, effectiveName, isAdmin, customId);
+                      showToast('Baris harian tersimpan permanen di Cloud Firestore.');
+                    } else {
+                      const created = await createTransactionServer(payload, customId);
+                      upsertTxInState(created);
+                      showToast('Baris harian tersimpan & langsung tersinkron live ke semua akun.');
+                    }
                   }}
                   onUpdateRow={async (txId, payload) => {
-                    const updated = await updateTransactionServer(txId, payload);
-                    upsertTxInState(updated);
+                    if (firebaseLinked) {
+                      await updateTransaction(txId, payload, isAdmin, effectiveUid, effectiveName);
+                    } else {
+                      const updated = await updateTransactionServer(txId, payload);
+                      upsertTxInState(updated);
+                    }
                   }}
                   onDeleteRow={handleDeleteTransaction}
                   onUpdateStatus={handleUpdateTxStatus}
@@ -979,16 +1227,26 @@ function WorkspaceShell() {
                   onOpenUtang={() => setActiveRoute('utang')}
                   customCategories={customDailyCategories}
                   onAddCustomCategory={async (name) => {
-                    const updated = await addCustomCategoryServer('daily', name);
-                    setCustomDailyCategories(updated);
-                    showToast(`Kategori "${name}" tersimpan & tersinkron ke semua akun.`);
+                    if (firebaseLinked) {
+                      await addCustomCategoryInFirestore('daily', name, effectiveUid);
+                      showToast(`Kategori "${name}" tersimpan permanen di cloud.`);
+                    } else {
+                      const updated = await addCustomCategoryServer('daily', name);
+                      setCustomDailyCategories(updated);
+                      showToast(`Kategori "${name}" tersimpan & tersinkron ke semua akun.`);
+                    }
                   }}
                   debts={debts}
                   onCreateDebt={async (payload) => {
-                    const res = await createDebtServer(payload);
-                    upsertDebtInState(res.debt);
-                    upsertTxInState(res.transaction);
-                    showToast(`Pinjaman dari ${res.debt.lenderName} tercatat & saldo bertambah.`);
+                    if (firebaseLinked) {
+                      await createDebtInFirestore(payload, effectiveUid, effectiveName, profile.branch);
+                      showToast(`Pinjaman dari ${payload.lenderName} tersimpan permanen di cloud.`);
+                    } else {
+                      const res = await createDebtServer(payload);
+                      upsertDebtInState(res.debt);
+                      upsertTxInState(res.transaction);
+                      showToast(`Pinjaman dari ${res.debt.lenderName} tercatat & saldo bertambah.`);
+                    }
                   }}
                 />
               )}
@@ -1006,29 +1264,53 @@ function WorkspaceShell() {
                   defaultBranch={profile.branch}
                   isAdmin={isAdmin}
                   onCreateCompany={async (payload) => {
+                    if (firebaseLinked) {
+                      const created = await createCorporateCompany(payload, effectiveUid);
+                      showToast(`Perusahaan "${created.name}" berhasil didaftarkan di cloud.`);
+                      return created;
+                    }
                     const created = await createCorporateCompanyServer(payload);
                     upsertCompanyInState(created);
                     showToast(`Perusahaan "${created.name}" berhasil didaftarkan.`);
                     return created;
                   }}
                   onUpdateCompany={async (companyId, payload) => {
-                    const updated = await updateCorporateCompanyServer(companyId, payload);
-                    upsertCompanyInState(updated);
-                    showToast('Data perusahaan berhasil diperbarui.');
+                    if (firebaseLinked) {
+                      await updateCorporateCompany(companyId, payload);
+                      showToast('Data perusahaan berhasil diperbarui di cloud.');
+                    } else {
+                      const updated = await updateCorporateCompanyServer(companyId, payload);
+                      upsertCompanyInState(updated);
+                      showToast('Data perusahaan berhasil diperbarui.');
+                    }
                   }}
                   onDeleteCompany={async (companyId) => {
-                    await deleteCorporateCompanyServer(companyId);
-                    removeCompanyInState(companyId);
-                    showToast('Perusahaan berhasil dihapus.');
+                    if (firebaseLinked) {
+                      await deleteCorporateCompany(companyId);
+                      showToast('Perusahaan berhasil dihapus dari cloud.');
+                    } else {
+                      await deleteCorporateCompanyServer(companyId);
+                      removeCompanyInState(companyId);
+                      showToast('Perusahaan berhasil dihapus.');
+                    }
                   }}
                   onCreateRow={async (payload, customId) => {
-                    const created = await createTransactionServer(payload, customId);
-                    upsertTxInState(created);
-                    showToast('Pengiriman corporate berhasil disimpan & tersinkron live ke semua akun.');
+                    if (firebaseLinked) {
+                      await createTransaction(payload, effectiveUid, effectiveName, isAdmin, customId);
+                      showToast('Pengiriman corporate tersimpan permanen di Cloud Firestore.');
+                    } else {
+                      const created = await createTransactionServer(payload, customId);
+                      upsertTxInState(created);
+                      showToast('Pengiriman corporate berhasil disimpan & tersinkron live ke semua akun.');
+                    }
                   }}
                   onUpdateRow={async (txId, payload) => {
-                    const updated = await updateTransactionServer(txId, payload);
-                    upsertTxInState(updated);
+                    if (firebaseLinked) {
+                      await updateTransaction(txId, payload, isAdmin, effectiveUid, effectiveName);
+                    } else {
+                      const updated = await updateTransactionServer(txId, payload);
+                      upsertTxInState(updated);
+                    }
                   }}
                   onDeleteRow={handleDeleteTransaction}
                   onUpdateStatus={handleUpdateTxStatus}
@@ -1047,13 +1329,22 @@ function WorkspaceShell() {
                   defaultBranch={profile.branch}
                   isAdmin={isAdmin}
                   onCreateRow={async (payload, customId) => {
-                    const created = await createTransactionServer(payload, customId);
-                    upsertTxInState(created);
-                    showToast('Pengiriman COD berhasil disimpan & tersinkron live ke semua akun.');
+                    if (firebaseLinked) {
+                      await createTransaction(payload, effectiveUid, effectiveName, isAdmin, customId);
+                      showToast('Pengiriman COD tersimpan permanen di Cloud Firestore.');
+                    } else {
+                      const created = await createTransactionServer(payload, customId);
+                      upsertTxInState(created);
+                      showToast('Pengiriman COD berhasil disimpan & tersinkron live ke semua akun.');
+                    }
                   }}
                   onUpdateRow={async (txId, payload) => {
-                    const updated = await updateTransactionServer(txId, payload);
-                    upsertTxInState(updated);
+                    if (firebaseLinked) {
+                      await updateTransaction(txId, payload, isAdmin, effectiveUid, effectiveName);
+                    } else {
+                      const updated = await updateTransactionServer(txId, payload);
+                      upsertTxInState(updated);
+                    }
                   }}
                   onDeleteRow={handleDeleteTransaction}
                   onUpdateStatus={handleUpdateTxStatus}
@@ -1067,16 +1358,26 @@ function WorkspaceShell() {
                   transactions={transactions}
                   customSubAgens={customSubAgens}
                   onAddSubAgen={async (name) => {
-                    const updated = await addCustomSubAgenServer(name);
-                    setCustomSubAgens(updated);
-                    showToast(`Sub Agen "${name}" ditambahkan & tersinkron ke semua akun.`);
+                    if (firebaseLinked) {
+                      await addCustomSubAgenInFirestore(name, effectiveUid);
+                      showToast(`Sub Agen "${name}" tersimpan permanen di cloud.`);
+                    } else {
+                      const updated = await addCustomSubAgenServer(name);
+                      setCustomSubAgens(updated);
+                      showToast(`Sub Agen "${name}" ditambahkan & tersinkron ke semua akun.`);
+                    }
                   }}
                   onDeleteSubAgen={
                     isDirektur || isAdmin
                       ? async (name) => {
-                          const updated = await deleteCustomSubAgenServer(name);
-                          setCustomSubAgens(updated);
-                          showToast(`Sub Agen "${name}" dihapus.`);
+                          if (firebaseLinked) {
+                            await deleteCustomSubAgenInFirestore(name, effectiveUid);
+                            showToast(`Sub Agen "${name}" dihapus dari cloud.`);
+                          } else {
+                            const updated = await deleteCustomSubAgenServer(name);
+                            setCustomSubAgens(updated);
+                            showToast(`Sub Agen "${name}" dihapus.`);
+                          }
                         }
                       : undefined
                   }
@@ -1098,26 +1399,45 @@ function WorkspaceShell() {
                   defaultBranch={profile.branch}
                   customCategories={customKhususCategories}
                   onAddCustomCategory={async (name) => {
-                    const updated = await addCustomCategoryServer('khusus', name);
-                    setCustomKhususCategories(updated);
-                    showToast(`Kategori khusus "${name}" tersimpan & tersinkron live.`);
+                    if (firebaseLinked) {
+                      await addCustomCategoryInFirestore('khusus', name, effectiveUid);
+                      showToast(`Kategori khusus "${name}" tersimpan permanen di cloud.`);
+                    } else {
+                      const updated = await addCustomCategoryServer('khusus', name);
+                      setCustomKhususCategories(updated);
+                      showToast(`Kategori khusus "${name}" tersimpan & tersinkron live.`);
+                    }
                   }}
                   debts={debts}
                   onOpenUtang={() => setActiveRoute('utang')}
                   onCreateDebt={async (payload) => {
-                    const res = await createDebtServer(payload);
-                    upsertDebtInState(res.debt);
-                    upsertTxInState(res.transaction);
-                    showToast(`Pinjaman khusus dari ${res.debt.lenderName} tercatat & saldo bertambah.`);
+                    if (firebaseLinked) {
+                      await createDebtInFirestore(payload, effectiveUid, effectiveName, profile.branch);
+                      showToast(`Pinjaman khusus dari ${payload.lenderName} tersimpan permanen di cloud.`);
+                    } else {
+                      const res = await createDebtServer(payload);
+                      upsertDebtInState(res.debt);
+                      upsertTxInState(res.transaction);
+                      showToast(`Pinjaman khusus dari ${res.debt.lenderName} tercatat & saldo bertambah.`);
+                    }
                   }}
                   onCreateRow={async (payload, customId) => {
-                    const created = await createTransactionServer(payload, customId);
-                    upsertTxInState(created);
-                    showToast('Data keuangan khusus tersimpan & tersinkron live ke semua akun yang berizin.');
+                    if (firebaseLinked) {
+                      await createTransaction(payload, effectiveUid, effectiveName, isAdmin, customId);
+                      showToast('Data keuangan khusus tersimpan permanen di Cloud Firestore.');
+                    } else {
+                      const created = await createTransactionServer(payload, customId);
+                      upsertTxInState(created);
+                      showToast('Data keuangan khusus tersimpan & tersinkron live ke semua akun yang berizin.');
+                    }
                   }}
                   onUpdateRow={async (txId, payload) => {
-                    const updated = await updateTransactionServer(txId, payload);
-                    upsertTxInState(updated);
+                    if (firebaseLinked) {
+                      await updateTransaction(txId, payload, isAdmin, effectiveUid, effectiveName);
+                    } else {
+                      const updated = await updateTransactionServer(txId, payload);
+                      upsertTxInState(updated);
+                    }
                   }}
                   onDeleteRow={handleDeleteTransaction}
                 />
@@ -1130,29 +1450,49 @@ function WorkspaceShell() {
                   isManager={isDirektur || isAdmin}
                   currentUserId={effectiveUid}
                   onAddDebtPayment={async (debtId, payload) => {
-                    const res = await addDebtPaymentServer(debtId, payload);
-                    upsertDebtInState(res.debt);
-                    upsertTxInState(res.createdTx);
-                    showToast(
-                      res.debt.status === 'sudah_terbayar'
-                        ? `Utang ke ${res.debt.lenderName} lunas & saldo terpotong.`
-                        : `Cicilan utang ke ${res.debt.lenderName} tercatat & sisa utang berkurang.`
-                    );
+                    if (firebaseLinked) {
+                      const target = debts.find((d) => d.id === debtId);
+                      if (!target) throw new Error('Catatan utang tidak ditemukan.');
+                      await addDebtPaymentInFirestore(target, payload, effectiveUid, effectiveName, profile.branch);
+                      showToast(`Pembayaran utang ke ${target.lenderName} tersimpan permanen di cloud.`);
+                    } else {
+                      const res = await addDebtPaymentServer(debtId, payload);
+                      upsertDebtInState(res.debt);
+                      upsertTxInState(res.createdTx);
+                      showToast(
+                        res.debt.status === 'sudah_terbayar'
+                          ? `Utang ke ${res.debt.lenderName} lunas & saldo terpotong.`
+                          : `Cicilan utang ke ${res.debt.lenderName} tercatat & sisa utang berkurang.`
+                      );
+                    }
                   }}
                   onDeleteDebtPayment={async (debtId, paymentId) => {
-                    const res = await deleteDebtPaymentServer(debtId, paymentId);
-                    upsertDebtInState(res.debt);
-                    if (res.deletedTxId) removeTxInState(res.deletedTxId);
-                    showToast('Riwayat cicilan dibatalkan & sisa utang dikembalikan.');
+                    if (firebaseLinked) {
+                      const target = debts.find((d) => d.id === debtId);
+                      if (!target) throw new Error('Catatan utang tidak ditemukan.');
+                      await deleteDebtPaymentInFirestore(target, paymentId, effectiveUid, effectiveName);
+                      showToast('Riwayat cicilan dibatalkan & sisa utang dikembalikan.');
+                    } else {
+                      const res = await deleteDebtPaymentServer(debtId, paymentId);
+                      upsertDebtInState(res.debt);
+                      if (res.deletedTxId) removeTxInState(res.deletedTxId);
+                      showToast('Riwayat cicilan dibatalkan & sisa utang dikembalikan.');
+                    }
                   }}
                   onUpdateDebtStatus={async (debtId, status, paidDate) => {
-                    const res = await updateDebtStatusServer(debtId, status, paidDate);
-                    upsertDebtInState(res.debt);
-                    if (res.createdTx) upsertTxInState(res.createdTx);
-                    if (res.deletedTxIds) {
-                      for (const tid of res.deletedTxIds) removeTxInState(tid);
-                    } else if (res.deletedTxId) {
-                      removeTxInState(res.deletedTxId);
+                    if (firebaseLinked) {
+                      const target = debts.find((d) => d.id === debtId);
+                      if (!target) throw new Error('Catatan utang tidak ditemukan.');
+                      await updateDebtStatusInFirestore(target, status, paidDate, effectiveUid, effectiveName, profile.branch);
+                    } else {
+                      const res = await updateDebtStatusServer(debtId, status, paidDate);
+                      upsertDebtInState(res.debt);
+                      if (res.createdTx) upsertTxInState(res.createdTx);
+                      if (res.deletedTxIds) {
+                        for (const tid of res.deletedTxIds) removeTxInState(tid);
+                      } else if (res.deletedTxId) {
+                        removeTxInState(res.deletedTxId);
+                      }
                     }
                     showToast(
                       status === 'sudah_terbayar'
@@ -1161,10 +1501,18 @@ function WorkspaceShell() {
                     );
                   }}
                   onDeleteDebt={async (debtId) => {
-                    const deletedTxIds = await deleteDebtServer(debtId);
-                    removeDebtInState(debtId);
-                    for (const tid of deletedTxIds) removeTxInState(tid);
-                    showToast('Catatan utang beserta transaksi terkait berhasil dihapus.');
+                    if (firebaseLinked) {
+                      const target = debts.find((d) => d.id === debtId);
+                      if (!target) throw new Error('Catatan utang tidak ditemukan.');
+                      await deleteDebtToTrashInFirestore(target, transactions, effectiveUid, effectiveName);
+                      setLiveTrashTick((n) => n + 1);
+                      showToast('Catatan utang dipindahkan ke Riwayat Hapus cloud (bisa dipulihkan 5 hari).');
+                    } else {
+                      const deletedTxIds = await deleteDebtServer(debtId);
+                      removeDebtInState(debtId);
+                      for (const tid of deletedTxIds) removeTxInState(tid);
+                      showToast('Catatan utang beserta transaksi terkait berhasil dihapus.');
+                    }
                   }}
                   onNavigateKhusus={() => setActiveRoute('khusus')}
                 />
@@ -1220,9 +1568,13 @@ function WorkspaceShell() {
               {activeRoute === 'trash' && (
                 <TrashView
                   isAdmin={isDirektur || isAdmin}
+                  firebaseLinked={firebaseLinked}
+                  canSeeKhusus={canAccessRoute('khusus')}
+                  currentUserId={effectiveUid}
+                  currentUserName={effectiveName}
                   refreshSignal={liveTrashTick}
                   onRestored={(item) => {
-                    void loadServerData(true);
+                    if (!firebaseLinked) void loadServerData(true);
                     showToast(`"${item.title}" dipulihkan kembali ke ${item.sourceLabel}.`);
                   }}
                 />
@@ -1260,6 +1612,38 @@ function WorkspaceShell() {
         onSaved={(msg) => showToast(msg)}
       />
 
+      {/* Switch Account Modal (recommended server accounts, remembered accounts, add account) */}
+      <SwitchAccountModal
+        open={switchAccountOpen}
+        initialTarget={switchAccountTarget}
+        initialMode={switchAccountMode}
+        onClose={() => {
+          setSwitchAccountOpen(false);
+          setSwitchAccountTarget(null);
+        }}
+        onSwitched={(uname) => showToast(`Berhasil berpindah ke akun @${uname}.`)}
+        onGoToRegister={() => {
+          setSwitchAccountOpen(false);
+          void signOutUser();
+        }}
+      />
+
+      {/* Manage Account Modal (Profil, Keamanan, Hak Akses, Akun & Perangkat) */}
+      <ManageAccountModal
+        open={manageAccountOpen}
+        onClose={() => setManageAccountOpen(false)}
+        onEditAvatar={() => setProfilePhotoOpen(true)}
+        onOpenSwitchAccount={(opts) => {
+          setSwitchAccountTarget(opts?.target || null);
+          setSwitchAccountMode(opts?.mode || 'list');
+          setSwitchAccountOpen(true);
+        }}
+        onOpenApprovals={isDirektur || isAdmin ? () => setApprovalsOpen(true) : undefined}
+        onOpenSettingsAccess={() => setActiveRoute('settings')}
+        onSignOut={() => void signOutUser()}
+        onToast={(msg, tone) => showToast(msg, tone || 'success')}
+      />
+
       {/* Non-intrusive Toast Feedback */}
       {toast && (
         <div className="fixed bottom-5 right-5 z-50 no-print tiki-enter-dashboard">
@@ -1289,10 +1673,19 @@ function WorkspaceShell() {
 }
 
 export default function App() {
+  const [showWelcome, setShowWelcome] = useState(true);
+  const welcomeTheme = useMemo(() => getActiveHolidayTheme(), []);
+
   return (
     <ErrorBoundary>
       <AuthProvider>
         <WorkspaceShell />
+        {showWelcome && (
+          <WelcomeSplashOverlay
+            theme={welcomeTheme}
+            onComplete={() => setShowWelcome(false)}
+          />
+        )}
       </AuthProvider>
     </ErrorBoundary>
   );

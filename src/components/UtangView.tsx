@@ -21,6 +21,7 @@ import {
 import { KpiCard } from './KpiCard';
 import { UserAvatarChip } from './UserAvatarChip';
 import { RupiahCell } from './RupiahCell';
+import { MarqueeText } from './MarqueeText';
 import {
   DEFAULT_BRANCH,
   MONTH_NAMES_ID,
@@ -1149,8 +1150,8 @@ export function UtangView({
                                         {p.notes || '-'}
                                       </td>
                                       <td className="px-3 py-2 text-slate-600">
-                                        <div className="font-medium text-slate-700 truncate">
-                                          {p.createdByName || '-'}
+                                        <div className="font-medium text-slate-700">
+                                          <MarqueeText>{p.createdByName || '-'}</MarqueeText>
                                         </div>
                                         <div className="text-[10px] text-slate-400 tabular-nums">
                                           {formatDateTimeWithTzID(
@@ -1287,8 +1288,8 @@ export function UtangView({
         </div>
       </div>
 
-      {/* 4 KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+      {/* 3 KPI Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
         <KpiCard
           tone={stats.dailyUnpaid > 0 ? 'amber' : 'slate'}
           label="Utang Harian Belum Dibayar"
@@ -1326,12 +1327,6 @@ export function UtangView({
               ? 'Akumulasi'
               : `Total semua periode: ${formatRupiah(stats.overallUnpaid)}`
           }
-        />
-        <KpiCard
-          tone="emerald"
-          label="Total Sudah Dibayar"
-          value={formatRupiah(stats.totalPaid)}
-          sub={filterMode === 'all' ? 'Termasuk cicilan & pelunasan' : activePeriodLabel}
         />
       </div>
 

@@ -27,6 +27,8 @@ import {
   X,
 } from 'lucide-react';
 import { KpiCard } from './KpiCard';
+import { AppModal } from './AppModal';
+import { MarqueeText } from './MarqueeText';
 import {
   DAILY_MENU_ID,
   DEFAULT_BRANCH,
@@ -1001,7 +1003,7 @@ export function CorporateView({
                   void commitRow(tx, patch);
                 }}
                 aria-label="Pilih perusahaan"
-                className="w-full px-1.5 py-1 text-[11px] font-semibold text-slate-900 bg-transparent border border-transparent hover:border-slate-300 focus:border-[#0040C0] focus:bg-white rounded focus:outline-none cursor-pointer truncate"
+                className="w-full px-1.5 py-1 text-[11px] font-semibold text-slate-900 bg-transparent border border-transparent hover:border-slate-300 focus:border-[#0040C0] focus:bg-white rounded focus:outline-none cursor-pointer"
               >
                 {!companyOptionNames.some(
                   (o) => o.name.toLowerCase() === d.description.toLowerCase()
@@ -1014,15 +1016,15 @@ export function CorporateView({
                 <option value="__REGISTER_NEW__">+ Daftarkan Perusahaan Baru...</option>
               </select>
             ) : (
-              <span className="text-[11px] font-semibold text-slate-900 truncate block px-1">
-                {d.description}
-              </span>
+              <div className="text-[11px] font-semibold text-slate-900 px-1">
+                <MarqueeText>{d.description}</MarqueeText>
+              </div>
             )}
             {(() => {
               const restoredLabel = formatRestoredBadgeID(tx);
               return restoredLabel ? (
-                <div className="px-1 pt-0.5 text-[9.5px] font-medium text-emerald-700 leading-tight truncate" title={restoredLabel}>
-                  {restoredLabel}
+                <div className="px-1 pt-0.5 text-[9.5px] font-medium text-emerald-700 leading-tight" title={restoredLabel}>
+                  <MarqueeText>{restoredLabel}</MarqueeText>
                 </div>
               ) : null;
             })()}
@@ -1155,10 +1157,14 @@ export function CorporateView({
               {companies.length} perusahaan terdaftar
             </span>
           </div>
-          <h2 className="text-xl font-bold text-slate-900">
-            Pengiriman Corporate —{' '}
-            {viewMode === 'daily' ? formatDateID(selectedDate) : `Tahun ${selectedYear}`}
-          </h2>
+          <div className="space-y-0.5">
+            <h2 className="text-xl font-bold text-slate-900 leading-tight">
+              Pengiriman Corporate
+            </h2>
+            <p className="text-xs font-semibold text-amber-700">
+              {viewMode === 'daily' ? formatDateID(selectedDate) : `Tahun ${selectedYear}`}
+            </p>
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0 no-print">
@@ -1271,61 +1277,41 @@ export function CorporateView({
         </div>
       )}
 
-      {/* Contextual 4 KPI Cards */}
+      {/* Contextual 3 KPI Cards */}
       {viewMode === 'daily' ? (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
           <KpiCard
             tone="amber"
-            label="Tagihan Corporate (Piutang)"
+            label="Piutang Corporate (Hari Ini)"
             value={formatRupiah(dailyTotals.unpaid)}
-            sub={
-              dailyTotals.paid > 0
-                ? `Total: ${formatRupiah(dailyTotals.total)} · Lunas: ${formatRupiah(dailyTotals.paid)}`
-                : `${dailyTotals.count} resi · ${dailyTotals.pcs} pcs`
-            }
+            sub={`${dailyTotals.count} resi · ${dailyTotals.pcs} pcs`}
           />
           <KpiCard
             tone="red"
-            label="Belum Dibayar (Hari Ini)"
-            value={formatRupiah(dailyTotals.unpaid)}
-            sub="Menunggu pelunasan invoice"
-          />
-          <KpiCard
-            tone="emerald"
-            label="Sudah Dibayar (Hari Ini)"
-            value={formatRupiah(dailyTotals.paid)}
-            sub="Masuk Pemasukan Bulanan & Tahunan"
+            label="Total Pengiriman (Hari Ini)"
+            value={formatRupiah(dailyTotals.total)}
+            sub="Menunggu pelunasan invoice bila tempo"
           />
           <KpiCard
             tone="navy"
             label={`Piutang Tahun ${selectedYear}`}
             value={formatRupiah(yearSummary.unpaid)}
-            sub={`${yearSummary.count} pengiriman · Lunas: ${formatRupiah(yearSummary.paid)}`}
+            sub={`${yearSummary.count} pengiriman`}
           />
         </div>
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
           <KpiCard
             tone="amber"
-            label="Saldo Tagihan Corporate"
-            value={formatRupiah(yearSummary.unpaid)}
-            sub={
-              yearSummary.paid > 0
-                ? `Piutang tersisa · Total: ${formatRupiah(yearSummary.total)}`
-                : `Piutang belum dibayar (${selectedYear})`
-            }
-          />
-          <KpiCard
-            tone="red"
-            label="Belum Dibayar (Piutang)"
+            label="Piutang Corporate"
             value={formatRupiah(yearSummary.unpaid)}
             sub={`${yearSummary.unpaidCount} pengiriman menunggu pelunasan`}
           />
           <KpiCard
-            tone="emerald"
-            label="Sudah Dibayar (Lunas)"
-            value={formatRupiah(yearSummary.paid)}
-            sub={`${yearSummary.paidCount} lunas · masuk Pemasukan Bln & Thn`}
+            tone="red"
+            label={`Total Tagihan (${selectedYear})`}
+            value={formatRupiah(yearSummary.total)}
+            sub={`${yearSummary.count} pengiriman tercatat`}
           />
           <KpiCard
             tone="navy"
@@ -1425,9 +1411,14 @@ export function CorporateView({
         <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
           <div className="px-4 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h3 className="text-sm font-bold text-slate-900">
-                Input Rincian Pengiriman Corporate — {formatDateID(selectedDate)}
-              </h3>
+              <div className="space-y-0.5">
+                <h3 className="text-sm font-bold text-slate-900 leading-tight">
+                  Input Rincian Pengiriman Corporate
+                </h3>
+                <p className="text-[11px] font-semibold text-amber-700">
+                  {formatDateID(selectedDate)}
+                </p>
+              </div>
             </div>
           </div>
 
@@ -1572,8 +1563,8 @@ export function CorporateView({
                     <td className="px-2.5 py-2.5 text-amber-700 border-r border-slate-200">
                       <RupiahCell value={dailyTotals.total} />
                     </td>
-                    <td colSpan={2} className="px-2 py-2.5 text-[10px] text-emerald-700">
-                      Lunas: {formatRupiah(dailyTotals.paid)}
+                    <td colSpan={2} className="px-2 py-2.5 text-[10px] text-amber-700 font-semibold">
+                      Piutang: {formatRupiah(dailyTotals.unpaid)}
                     </td>
                   </tr>
                 </tfoot>
@@ -1784,10 +1775,14 @@ export function CorporateView({
       {viewMode === 'all' && (
         <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
           <div className="px-4 py-3 border-b border-slate-200">
-            <h3 className="text-sm font-bold text-slate-900">
-              Seluruh Pengiriman Corporate —{' '}
-              {monthFilter > 0 ? `${MONTH_NAMES_ID[monthFilter - 1]} ${selectedYear}` : `Tahun ${selectedYear}`}
-            </h3>
+            <div className="space-y-0.5">
+              <h3 className="text-sm font-bold text-slate-900 leading-tight">
+                Seluruh Pengiriman Corporate
+              </h3>
+              <p className="text-[11px] font-semibold text-amber-700">
+                {monthFilter > 0 ? `${MONTH_NAMES_ID[monthFilter - 1]} ${selectedYear}` : `Tahun ${selectedYear}`}
+              </p>
+            </div>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full min-w-[920px] text-xs border-collapse">
@@ -2100,8 +2095,8 @@ export function CorporateView({
 
       {/* Delete Confirmation Modal */}
       {confirmDeleteTx && (
-        <div className="fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-[2px] flex items-center justify-center p-4 no-print">
-          <div className={`bg-white rounded-2xl border ${holidayTheme.loginCardBorderClass} shadow-2xl max-w-sm w-full overflow-hidden tiki-enter-corporate`}>
+        <AppModal onClose={() => setConfirmDeleteTx(null)} className="no-print">
+          <div className={`bg-white rounded-2xl border ${holidayTheme.loginCardBorderClass} shadow-2xl max-w-sm w-full overflow-hidden`}>
             <div className="h-1.5 w-full" style={{ background: holidayTheme.accentGradientStyle }} />
             <div className="p-5 space-y-4">
               <div className="flex items-start justify-between gap-2">
@@ -2144,14 +2139,18 @@ export function CorporateView({
               </div>
             </div>
           </div>
-        </div>
+        </AppModal>
       )}
     </div>
 
     {/* Popup-free Printable Barcode Modal (renders outside print:hidden wrapper) */}
     {barcodePrintModalOpen && (
-      <div className="fixed inset-0 z-[70] bg-slate-900/60 backdrop-blur-[2px] print:bg-white print:backdrop-blur-none print:static print:inset-auto flex items-center justify-center p-4 print:p-0">
-        <div className={`bg-white rounded-2xl border ${holidayTheme.loginCardBorderClass} print:border-0 shadow-2xl print:shadow-none max-w-2xl w-full overflow-hidden tiki-enter-corporate`}>
+      <AppModal
+        onClose={() => setBarcodePrintModalOpen(false)}
+        backdropClassName="bg-slate-900/60 backdrop-blur-[2px] print:bg-white print:backdrop-blur-none"
+        className="print:static print:inset-auto print:p-0"
+      >
+        <div className={`bg-white rounded-2xl border ${holidayTheme.loginCardBorderClass} print:border-0 shadow-2xl print:shadow-none max-w-2xl w-full overflow-hidden`}>
           <div className="h-1.5 w-full no-print" style={{ background: holidayTheme.accentGradientStyle }} />
           <div className="p-6 print:p-6 space-y-5">
             <div className="flex items-start justify-between gap-3 border-b border-slate-200 pb-3">
@@ -2221,7 +2220,7 @@ export function CorporateView({
             </div>
           </div>
         </div>
-      </div>
+      </AppModal>
     )}
     </Fragment>
   );

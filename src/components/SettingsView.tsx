@@ -23,9 +23,14 @@ import {
   Download,
   Upload,
   Database,
+  Crown,
+  Send,
+  RefreshCw,
+  XCircle,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { InitialsAvatar } from './UserAvatarChip';
+import { MarqueeText } from './MarqueeText';
 import { getActiveHolidayTheme } from '../lib/holidayTheme';
 import type { LiveWeatherState } from '../hooks/useLiveWeatherClock';
 import type { PaymentMethod } from '../types/finance';
@@ -68,9 +73,16 @@ export function SettingsView({
     pendingCount,
     updateProfileInfo,
     changeUsername,
+    firebaseUser,
+    firebaseLinked,
+    cloudSyncBusy,
     linkGoogleAccountForVerification,
+    syncAllCloud,
     sendPasswordChangeOtp,
     changePassword,
+    requestFullAccess,
+    cancelFullAccessRequest,
+    refreshSessionUser,
     signOutUser,
   } = useAuth();
 
@@ -80,10 +92,12 @@ export function SettingsView({
   const [sessionIdleHours, setSessionIdleHours] = useState(6);
   const [exportingBackup, setExportingBackup] = useState(false);
   const [restoringBackup, setRestoringBackup] = useState(false);
+  const [fullAccessReason, setFullAccessReason] = useState('');
+  const [busyFullAccess, setBusyFullAccess] = useState(false);
 
   // Profile form state
   const [displayName, setDisplayName] = useState(sessionUser?.displayName || '');
-  const [branch, setBranch] = useState(sessionUser?.branch || 'Cabang Utama Kota Palu');
+  const [branch, setBranch] = useState(sessionUser?.branch || 'Agen Utama Kota Palu');
   const [department, setDepartment] = useState(sessionUser?.department || 'Operasional Cabang');
   const [savingProfile, setSavingProfile] = useState(false);
 
@@ -122,7 +136,7 @@ export function SettingsView({
   useEffect(() => {
     if (!sessionUser) return;
     setDisplayName(sessionUser.displayName || '');
-    setBranch(sessionUser.branch || 'Cabang Utama Kota Palu');
+    setBranch(sessionUser.branch || 'Agen Utama Kota Palu');
     setDepartment(sessionUser.department || 'Operasional Cabang');
     setNewUsername(sessionUser.username || '');
     setDefaultPaymentMethod(sessionUser.preferences?.defaultPaymentMethod || 'Tunai / Kas');
@@ -186,16 +200,28 @@ export function SettingsView({
     notify('Profil akun berhasil diperbarui.');
   };
 
-  const handleLinkGoogle = async () => {
+  const handleLinkGoogle = async (forceSelectAccount = true) => {
     setFeedback(null);
     setLinkingGoogle(true);
-    const res = await linkGoogleAccountForVerification();
+    const res = await syncAllCloud({
+      forceSelectAccount,
+      linkServerEmail: true,
+      reconcileAccounts: isDirektur || isAdmin,
+    });
     setLinkingGoogle(false);
     if (!res.ok) {
-      notify(res.error || 'Gagal menghubungkan akun Gmail.', 'error');
+      notify(res.error || 'Gagal menghubungkan & menyinkronkan akun Google.', 'error');
       return;
     }
-    notify('Akun Gmail berhasil terhubung untuk verifikasi keamanan.');
+    if (res.gmailMessage) {
+      notify(`Cloud tersinkron (${res.email || 'Google'}), catatan: ${res.gmailMessage}`);
+      return;
+    }
+    notify(
+      res.reconciled
+        ? `Google (${res.email || 'terverifikasi'}), Gmail & Cloud Firestore tersinkron (${res.reconciled.pushedCount} akun).`
+        : `Akun Gmail & Cloud Firestore (${res.email || 'terverifikasi'}) sudah tersinkron.`
+    );
   };
 
   const handleChangeUsername = async (e: React.FormEvent) => {
@@ -306,19 +332,19 @@ export function SettingsView({
             </button>
           </div>
           <div className="min-w-0">
-            <h2 className="text-lg font-extrabold text-slate-900 truncate">
-              {sessionUser.displayName}
+            <h2 className="text-lg font-extrabold text-slate-900">
+              <MarqueeText>{sessionUser.displayName}</MarqueeText>
             </h2>
-            <p className="text-xs text-slate-600 mt-0.5 truncate">
-              @{sessionUser.username} · {roleLabel} · {sessionUser.branch}
+            <p className="text-xs text-slate-600 mt-0.5">
+              <MarqueeText>@{sessionUser.username} · {roleLabel} · {sessionUser.branch}</MarqueeText>
             </p>
-            <p className="text-[11px] text-slate-500 mt-1 flex items-center gap-1.5">
+            <p className="text-[11px] text-slate-500 mt-1 flex items-center gap-1.5 min-w-0">
               <Mail className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-              <span className="truncate">
+              <MarqueeText className="flex-1">
                 {sessionUser.googleEmail
                   ? `${sessionUser.googleEmail} (Terhubung)`
                   : 'Belum ada Gmail terhubung untuk verifikasi'}
-              </span>
+              </MarqueeText>
             </p>
           </div>
         </div>
@@ -456,47 +482,86 @@ export function SettingsView({
             </div>
           </form>
 
-          {/* Linked Gmail Verification Card */}
+          {/* Linked Gmail & Cloud Sync Card */}
           <div className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-4 shadow-xs">
             <div className="border-b border-slate-100 pb-3">
-              <h3 className="text-sm font-bold text-slate-900">Verifikasi Gmail</h3>
+              <h3 className="text-sm font-bold text-slate-900">Verifikasi Gmail &amp; Cloud Firestore</h3>
               <p className="text-xs text-slate-500 mt-0.5">
-                Digunakan untuk verifikasi ganti password dan pemulihan saat lupa password.
+                Terhubung otomatis dengan semua tombol Hubungkan Google &amp; Sinkron Cloud di seluruh menu.
               </p>
             </div>
 
-            {sessionUser.googleEmail ? (
+            {sessionUser.googleEmail || firebaseLinked ? (
               <div className="space-y-3">
-                <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 space-y-1">
+                <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 space-y-1.5">
                   <div className="flex items-center gap-1.5 font-bold">
                     <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                    Gmail Terhubung
+                    {sessionUser.googleEmail && firebaseLinked
+                      ? 'Gmail & Cloud Firestore Tersinkron'
+                      : firebaseLinked
+                        ? 'Cloud Firestore Terhubung'
+                        : 'Gmail Terhubung'}
                   </div>
-                  <p className="break-all font-medium">{sessionUser.googleEmail}</p>
+                  <p className="break-all font-medium">
+                    {sessionUser.googleEmail || firebaseUser?.email}
+                  </p>
                 </div>
+                {firebaseLinked && !sessionUser.googleEmail ? (
+                  <button
+                    type="button"
+                    onClick={() => void handleLinkGoogle(false)}
+                    disabled={linkingGoogle || cloudSyncBusy}
+                    className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-[#0040C0] hover:bg-[#002B7F] disabled:opacity-60 text-white text-xs font-bold cursor-pointer transition-colors"
+                  >
+                    {linkingGoogle || cloudSyncBusy ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Mail className="w-3.5 h-3.5" />
+                    )}
+                    Sinkronkan Gmail &amp; Cloud (1 Klik)
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => void handleLinkGoogle(false)}
+                    disabled={linkingGoogle || cloudSyncBusy}
+                    className="w-full inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-bold cursor-pointer transition-colors"
+                  >
+                    {linkingGoogle || cloudSyncBusy ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <RefreshCw className="w-3.5 h-3.5" />
+                    )}
+                    Sinkron Cloud Sekarang
+                  </button>
+                )}
                 <button
                   type="button"
-                  onClick={() => void handleLinkGoogle()}
-                  disabled={linkingGoogle}
+                  onClick={() => void handleLinkGoogle(true)}
+                  disabled={linkingGoogle || cloudSyncBusy}
                   className="w-full inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-lg border border-slate-300 hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer transition-colors"
                 >
-                  {linkingGoogle ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Mail className="w-3.5 h-3.5" />}
-                  Ganti / Hubungkan Ulang Gmail
+                  <Mail className="w-3.5 h-3.5" />
+                  Ganti / Hubungkan Ulang Akun Google
                 </button>
               </div>
             ) : (
               <div className="space-y-3">
                 <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 leading-relaxed">
-                  Belum ada alamat Gmail terhubung pada akun ini. Hubungkan Gmail Anda agar dapat memverifikasi ganti password maupun mereset password jika lupa.
+                  Belum ada akun Google / Gmail terhubung. Sekali hubungkan di sini, seluruh verifikasi keamanan dan penyimpanan Cloud Firestore di semua menu ikut tersinkron.
                 </div>
                 <button
                   type="button"
-                  onClick={() => void handleLinkGoogle()}
-                  disabled={linkingGoogle}
+                  onClick={() => void handleLinkGoogle(true)}
+                  disabled={linkingGoogle || cloudSyncBusy}
                   className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-[#0040C0] hover:bg-[#002B7F] disabled:opacity-60 text-white text-xs font-bold cursor-pointer transition-colors"
                 >
-                  {linkingGoogle ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Mail className="w-3.5 h-3.5" />}
-                  Hubungkan Akun Gmail
+                  {linkingGoogle || cloudSyncBusy ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Mail className="w-3.5 h-3.5" />
+                  )}
+                  Hubungkan Akun Google &amp; Sinkron Cloud
                 </button>
               </div>
             )}
@@ -770,7 +835,7 @@ export function SettingsView({
                     Sinkronisasi Corporate ke Catatan Harian
                   </p>
                   <p className="text-[11px] text-slate-600 mt-0.5">
-                    Setiap kiriman dari menu Pengiriman Corporate terkunci di Catatan / Notes Harian dalam format Pengiriman Corporate Perusahaan ... Resi ... Rp ...
+                    Setiap kiriman dari menu Pengiriman Corporate terkunci di Catatan / Notes Harian dalam format Pengiriman Corporate Perusahaan ... Resi ... sebesar Rp ... dan kiriman COD dalam format Pengiriman COD Tujuan ... Resi ... sebesar Rp ...
                   </p>
                 </div>
                 <input
@@ -901,7 +966,7 @@ export function SettingsView({
                       : 'bg-slate-50 border-slate-200 text-slate-500'
                   }`}
                 >
-                  <span className="font-semibold truncate">{item.label}</span>
+                  <MarqueeText className="font-semibold flex-1">{item.label}</MarqueeText>
                   {allowed ? (
                     <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
                   ) : (
@@ -912,6 +977,133 @@ export function SettingsView({
             })}
           </div>
 
+          {!isDirektur && !isAdmin && (() => {
+            const fullReq = sessionUser.fullAccessRequest;
+            const isPending = fullReq?.status === 'pending';
+            const isRejected = fullReq?.status === 'rejected';
+            return (
+              <div className="pt-5 border-t border-slate-100 space-y-3">
+                <div className="rounded-xl border border-purple-200 bg-purple-50/70 p-4 sm:p-5 space-y-3">
+                  <div className="flex items-start gap-2.5">
+                    <div className="w-9 h-9 rounded-lg bg-purple-600 text-white flex items-center justify-center shrink-0">
+                      <Crown className="w-4.5 h-4.5" />
+                    </div>
+                    <div className="min-w-0">
+                      <h4 className="text-sm font-bold text-purple-950">
+                        Ajukan Akses Penuh (Setara Direktur)
+                      </h4>
+                      <p className="text-xs text-purple-900/85 mt-0.5 leading-relaxed">
+                        Setelah disetujui Direktur atau Admin, akun Anda akan dapat membuka seluruh menu, memverifikasi/mengelola transaksi, serta menyetujui dan mengatur izin akses akun lain.
+                      </p>
+                    </div>
+                  </div>
+
+                  {isPending ? (
+                    <div className="rounded-lg bg-white border border-amber-200 p-3.5 text-xs text-amber-900 space-y-2">
+                      <div className="flex items-center gap-1.5 font-bold">
+                        <Clock className="w-4 h-4 text-amber-600 shrink-0" />
+                        <span>Pengajuan sedang menunggu persetujuan Direktur / Admin</span>
+                      </div>
+                      {fullReq?.reason && (
+                        <p className="text-amber-800">
+                          Alasan: &ldquo;{fullReq.reason}&rdquo;
+                        </p>
+                      )}
+                      <div className="flex flex-wrap gap-2 pt-1">
+                        <button
+                          type="button"
+                          disabled={busyFullAccess}
+                          onClick={async () => {
+                            setBusyFullAccess(true);
+                            try {
+                              await refreshSessionUser();
+                              onToast('Status izin akun telah diperbarui.');
+                            } finally {
+                              setBusyFullAccess(false);
+                            }
+                          }}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0040C0] hover:bg-[#002B7F] text-white font-semibold cursor-pointer disabled:opacity-50"
+                        >
+                          <RefreshCw className={`w-3.5 h-3.5 ${busyFullAccess ? 'animate-spin' : ''}`} />
+                          Periksa Status
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busyFullAccess}
+                          onClick={async () => {
+                            setBusyFullAccess(true);
+                            try {
+                              const res = await cancelFullAccessRequest();
+                              if (!res.ok) {
+                                notify(res.error || 'Gagal membatalkan pengajuan.', 'error');
+                                return;
+                              }
+                              notify('Pengajuan akses penuh dibatalkan.');
+                            } finally {
+                              setBusyFullAccess(false);
+                            }
+                          }}
+                          className="px-3 py-1.5 rounded-lg border border-amber-300 bg-white hover:bg-amber-100 text-amber-900 font-semibold cursor-pointer disabled:opacity-50"
+                        >
+                          Batalkan Pengajuan
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="space-y-2.5">
+                      {isRejected && (
+                        <div className="rounded-lg bg-red-50 border border-red-200 p-3 text-xs text-red-800 flex items-center gap-2">
+                          <XCircle className="w-4 h-4 shrink-0 text-red-600" />
+                          <span>
+                            Pengajuan sebelumnya ditolak oleh {fullReq?.decidedBy || 'Direktur/Admin'}. Anda dapat mengajukan kembali bila diperlukan.
+                          </span>
+                        </div>
+                      )}
+                      <textarea
+                        rows={2}
+                        maxLength={200}
+                        value={fullAccessReason}
+                        onChange={(e) => setFullAccessReason(e.target.value)}
+                        placeholder="Alasan / kebutuhan akses penuh setara Direktur (opsional)..."
+                        className="w-full rounded-lg border border-purple-200 bg-white px-3 py-2 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-purple-500/30 focus:border-purple-500 resize-none"
+                      />
+                      <button
+                        type="button"
+                        disabled={busyFullAccess}
+                        onClick={async () => {
+                          setBusyFullAccess(true);
+                          try {
+                            const res = await requestFullAccess(fullAccessReason);
+                            if (!res.ok) {
+                              notify(res.error || 'Gagal mengirim pengajuan akses penuh.', 'error');
+                              return;
+                            }
+                            if (res.alreadyAllowed) {
+                              notify('Akun Anda sudah memiliki akses penuh.');
+                              return;
+                            }
+                            setFullAccessReason('');
+                            notify('Pengajuan akses penuh (Setara Direktur) telah dikirim.');
+                          } finally {
+                            setBusyFullAccess(false);
+                          }
+                        }}
+                        className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-purple-700 hover:bg-purple-800 text-white text-xs font-bold cursor-pointer disabled:opacity-50 transition-colors"
+                      >
+                        {busyFullAccess ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Send className="w-3.5 h-3.5" />
+                        )}
+                        Ajukan Izin Setara Direktur
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
+
           {(isDirektur || isAdmin) && (
             <div className="pt-5 border-t border-slate-100 space-y-3">
               <div className="flex items-start gap-2.5">
@@ -919,9 +1111,9 @@ export function SettingsView({
                   <Database className="w-4 h-4" />
                 </div>
                 <div>
-                  <h4 className="text-sm font-bold text-slate-900">Cadangan & Pulihkan Data</h4>
+                  <h4 className="text-sm font-bold text-slate-900">Cadangan & Pulihkan Data (Arsip Offline)</h4>
                   <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">
-                    Simpan salinan lengkap akun, transaksi, corporate, catatan harian, utang, dan riwayat hapus dalam satu berkas JSON sebelum pembaruan/publikasi ulang aplikasi.
+                    Saat akun Google terhubung, data keuangan, akun terdaftar, foto profil, izin menu, dan riwayat hapus otomatis tersimpan permanen di cloud. Tombol ini tetap tersedia sebagai arsip offline tambahan (cadangan server lokal dalam berkas JSON).
                   </p>
                 </div>
               </div>

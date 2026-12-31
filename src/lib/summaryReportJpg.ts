@@ -2,6 +2,7 @@ import { EXPENSE_PIE_COLORS, getCategorySortRank } from '../types/finance';
 import { formatRupiah, getLocalTimeZoneId, getLocalTimezoneLabel } from './formatters';
 import type { HolidayRouteKey } from './holidayTheme';
 import {
+  createHdCanvas,
   drawThemedReportFooter,
   drawThemedReportHeader,
   loadReportAssets,
@@ -38,11 +39,19 @@ export interface SummaryReportJpgPayload {
   saldoBersih: number;
   saldoTunai: number;
   saldoNonTunai: number;
+  totalKasMasuk?: number;
+  tunaiIn?: number;
+  tunaiOut?: number;
+  nonTunaiTransfer?: number;
+  nonTunaiQris?: number;
+  nonTunaiOut?: number;
   tikikuTransfer: number;
   tikikuQris: number;
   corporateTotal: number;
   corporatePaid?: number;
   corporateUnpaid?: number;
+  codPaid?: number;
+  codUnpaid?: number;
   pinjamanMasuk?: number;
   pembayaranUtang?: number;
   saldoUtang?: number;
@@ -199,7 +208,6 @@ export async function downloadSummaryReportAsJpg(
     return a.category.localeCompare(b.category, 'id');
   });
   const cCount = Math.max(1, sortedCategories.length);
-  const maxRowsEither = Math.max(pCount, cCount);
   // Two-column geometry defined early so we can pre-measure exact wrapped row heights
   const colGap = 32;
   const leftW = Math.round(CONTENT_W * 0.56);
@@ -218,21 +226,18 @@ export async function downloadSummaryReportAsJpg(
     rightW - Math.round(rightW * 0.4) - Math.round(rightW * 0.3),
   ];
 
-  const isDense = maxRowsEither > 22;
-  const isUltraDense = maxRowsEither > 36;
-
-  const headerStripH = isUltraDense ? 190 : isDense ? 208 : 226;
-  const kpiY = headerStripH + (isUltraDense ? 14 : 20);
-  const kpiH = isUltraDense ? 84 : isDense ? 92 : 100;
-  const areaTop = kpiY + kpiH + (isUltraDense ? 16 : 22);
-  const bottomFooterReserve = 74;
-  const sectionTitleH = 30;
-  const tableHeaderH = isUltraDense ? 46 : isDense ? 50 : 56;
-  const tableFooterH = isUltraDense ? 50 : isDense ? 54 : 58;
+  const headerStripH = 236;
+  const kpiY = headerStripH + 22;
+  const kpiH = 122;
+  const areaTop = kpiY + kpiH + 24;
+  const bottomFooterReserve = 78;
+  const sectionTitleH = 38;
+  const tableHeaderH = 64;
+  const tableFooterH = (payload.pinjamanMasuk || 0) > 0 ? 86 : 66;
   const baseMaxTableH = BASE_PAGE_H - areaTop - sectionTitleH - bottomFooterReserve;
 
-  const pBaseRowH = Math.max(36, Math.min(54, Math.floor((baseMaxTableH - tableHeaderH - tableFooterH) / pCount)));
-  const pFontSize = pBaseRowH < 40 ? 13.5 : 16;
+  const pBaseRowH = Math.max(58, Math.min(68, Math.floor((baseMaxTableH - tableHeaderH - tableFooterH) / pCount)));
+  const pFontSize = 21;
   const pLineH = Math.round(pFontSize * 1.32);
 
   const scratchCtx = document.createElement('canvas').getContext('2d');
@@ -243,7 +248,7 @@ export async function downloadSummaryReportAsJpg(
     const labelTxt = r.label;
     scratchCtx.font = `600 ${pFontSize}px ${SANS}`;
     const lines = wrapTextFull(scratchCtx, labelTxt, pCols[0] - 28);
-    const height = Math.max(pBaseRowH, lines.length * pLineH + 18);
+    const height = Math.max(pBaseRowH, lines.length * pLineH + 22);
     return { lines, height };
   });
   const pBodyH = pRows.length === 0 ? pBaseRowH : pMeasured.reduce((s, m) => s + m.height, 0);
@@ -253,19 +258,15 @@ export async function downloadSummaryReportAsJpg(
   const expenseCats = sortedCategories
     .filter((c) => c.pengeluaran > 0)
     .sort((a, b) => b.pengeluaran - a.pengeluaran);
-  const cFontSize = isUltraDense ? 13 : isDense ? 14 : 15.5;
+  const cFontSize = 20.5;
   const cLineH = Math.round(cFontSize * 1.32);
-  const cBaseRowH = Math.max(36, Math.min(50, Math.floor((baseMaxTableH - tableHeaderH - tableFooterH) / Math.max(1, cCount + 4))));
+  const cBaseRowH = Math.max(58, Math.min(66, Math.floor((baseMaxTableH - tableHeaderH - tableFooterH) / Math.max(1, cCount + 4))));
 
   const cMeasured = sortedCategories.map((cat) => {
-    const isCorpCat = cat.category.toLowerCase().includes('pengiriman corporate');
-    const isCorpHasPaid = isCorpCat && cat.pemasukan > 0;
-    const catLabel = isCorpCat
-      ? `${cat.category} · ${isCorpHasPaid ? 'Lunas' : 'Belum Lunas'}`
-      : cat.category;
+    const catLabel = cat.category;
     scratchCtx.font = `600 ${cFontSize}px ${SANS}`;
     const lines = wrapTextFull(scratchCtx, catLabel, cCols[0] - 28);
-    const height = Math.max(cBaseRowH, lines.length * cLineH + 18);
+    const height = Math.max(cBaseRowH, lines.length * cLineH + 22);
     return { lines, height };
   });
   const cBodyH = sortedCategories.length === 0 ? cBaseRowH : cMeasured.reduce((s, m) => s + m.height, 0);
@@ -273,27 +274,21 @@ export async function downloadSummaryReportAsJpg(
 
   // Measure expense proportion bars with full wrapped category names (no hidden bars)
   const barMeasured = expenseCats.map((cat) => {
-    scratchCtx.font = `600 14.5px ${SANS}`;
+    scratchCtx.font = `600 18.5px ${SANS}`;
     const lines = wrapTextFull(scratchCtx, cat.category, 210);
-    const height = Math.max(36, lines.length * 19 + 14);
+    const height = Math.max(44, lines.length * 24 + 16);
     return { lines, height };
   });
   const barBoxH =
     expenseCats.length > 0 && payload.totalPengeluaran > 0
-      ? 68 + barMeasured.reduce((s, m) => s + m.height, 0) + 18
+      ? 72 + barMeasured.reduce((s, m) => s + m.height, 0) + 20
       : 0;
   const rightTotalH = cTableH + (barBoxH > 0 ? 28 + barBoxH : 0);
 
   const neededPageH = areaTop + sectionTitleH + Math.max(pTableH, rightTotalH) + bottomFooterReserve;
   const PAGE_H = neededPageH > BASE_PAGE_H ? neededPageH : BASE_PAGE_H;
 
-  const canvas = document.createElement('canvas');
-  canvas.width = PAGE_W;
-  canvas.height = PAGE_H;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) {
-    throw new Error('Canvas 2D context unavailable');
-  }
+  const { canvas, ctx } = createHdCanvas(PAGE_W, PAGE_H, 2);
 
   // White A4 background
   ctx.fillStyle = '#FFFFFF';
@@ -325,6 +320,10 @@ export async function downloadSummaryReportAsJpg(
   const debtRepay = payload.pembayaranUtang || 0;
   const debtBalance = payload.saldoUtang || 0;
   const debtCount = payload.unpaidDebtCount || 0;
+  const totalKasMasuk = payload.totalKasMasuk ?? payload.totalPemasukan + loanIn;
+  const nonTunaiTf = payload.nonTunaiTransfer ?? payload.tikikuTransfer;
+  const nonTunaiQr = payload.nonTunaiQris ?? payload.tikikuQris;
+  const nonTunaiOutVal = payload.nonTunaiOut ?? 0;
 
   const kpiCards = [
     {
@@ -332,10 +331,8 @@ export async function downloadSummaryReportAsJpg(
       value: formatRupiah(payload.totalPemasukan),
       sub:
         loanIn > 0
-          ? `+ Pinjaman: ${formatRupiah(loanIn)}`
-          : (payload.corporatePaid ?? 0) > 0
-            ? `Termasuk Corp Lunas: ${formatRupiah(payload.corporatePaid ?? 0)}`
-            : 'Tanpa piutang & utang',
+          ? `+ Pinj. ${formatRupiah(loanIn)} · Total ${formatRupiah(totalKasMasuk)}`
+          : 'Tanpa piutang & utang',
       bg: '#FFFFFF',
       border: '#E2E8F0',
       labelColor: '#64748B',
@@ -348,7 +345,7 @@ export async function downloadSummaryReportAsJpg(
       value: formatRupiah(payload.totalPengeluaran),
       sub:
         debtRepay > 0
-          ? `Bayar utang: ${formatRupiah(debtRepay)}`
+          ? `Utang ${formatRupiah(debtRepay)} · Kas ${formatRupiah(payload.saldoBersih)}`
           : `Saldo Kas: ${formatRupiah(payload.saldoBersih)}`,
       bg: '#FFFFFF',
       border: '#E2E8F0',
@@ -360,7 +357,10 @@ export async function downloadSummaryReportAsJpg(
     {
       label: 'Saldo Tunai',
       value: formatRupiah(payload.saldoTunai),
-      sub: 'Kas fisik di tangan',
+      sub:
+        payload.tunaiIn !== undefined && payload.tunaiOut !== undefined
+          ? `Masuk ${formatRupiah(payload.tunaiIn)} − Keluar ${formatRupiah(payload.tunaiOut)}`
+          : 'Kas fisik di tangan',
       bg: '#FFFFFF',
       border: payload.saldoTunai >= 0 ? '#A7F3D0' : '#FECACA',
       labelColor: payload.saldoTunai >= 0 ? '#065F46' : '#991B1B',
@@ -372,9 +372,9 @@ export async function downloadSummaryReportAsJpg(
       label: 'Saldo Non-Tunai',
       value: formatRupiah(payload.saldoNonTunai),
       sub:
-        (payload.corporatePaid ?? 0) > 0
-          ? 'Tf + QRIS + Corp Lunas'
-          : `Tf: ${formatRupiah(payload.tikikuTransfer)} · QRIS: ${formatRupiah(payload.tikikuQris)}`,
+        nonTunaiOutVal > 0
+          ? `Tf ${formatRupiah(nonTunaiTf)} · QRIS ${formatRupiah(nonTunaiQr)} − ${formatRupiah(nonTunaiOutVal)}`
+          : `Tf: ${formatRupiah(nonTunaiTf)} · QRIS: ${formatRupiah(nonTunaiQr)}`,
       bg: '#FFFFFF',
       border: '#C7D2FE',
       labelColor: '#3730A3',
@@ -383,12 +383,9 @@ export async function downloadSummaryReportAsJpg(
       subColor: '#64748B',
     },
     {
-      label: 'Tagihan Corporate',
-      value: formatRupiah(payload.corporateUnpaid ?? payload.corporateTotal),
-      sub:
-        (payload.corporatePaid ?? 0) > 0
-          ? `Piutang · Lunas: ${formatRupiah(payload.corporatePaid!)}`
-          : 'Piutang belum dibayar',
+      label: 'Piutang',
+      value: formatRupiah((payload.corporateUnpaid ?? payload.corporateTotal) + (payload.codUnpaid ?? 0)),
+      sub: `Corp: ${formatRupiah(payload.corporateUnpaid ?? payload.corporateTotal)} · COD: ${formatRupiah(payload.codUnpaid ?? 0)}`,
       bg: '#FFFDF2',
       border: '#FDE68A',
       labelColor: '#92400E',
@@ -456,7 +453,7 @@ export async function downloadSummaryReportAsJpg(
   ctx.textAlign = 'left';
   ctx.textBaseline = 'top';
   ctx.fillStyle = palette.headerBg;
-  ctx.font = `800 ${isUltraDense ? 16 : 19}px ${SANS}`;
+  ctx.font = `800 19px ${SANS}`;
   ctx.fillText(payload.periodTableTitle, PAD_X, areaTop);
   ctx.fillText('REKAPITULASI PER KATEGORI (TERURUT)', rightX, areaTop);
 
@@ -603,22 +600,31 @@ export async function downloadSummaryReportAsJpg(
   ctx.stroke();
 
   let pfx = PAD_X;
-  const pfmY = pfy + tableFooterH / 2;
+  const pfmY = loanIn > 0 ? pfy + tableFooterH / 2 - 14 : pfy + tableFooterH / 2;
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'left';
   ctx.fillStyle = '#334155';
   ctx.font = `800 16px ${SANS}`;
-  ctx.fillText('TOTAL', pfx + 18, pfmY);
+  ctx.fillText('TOTAL', pfx + 18, pfy + tableFooterH / 2);
   pfx += pCols[0];
 
   drawRpCell(pfx, pCols[1], pfmY, payload.totalPemasukan, '#0040C0', `800 17px ${MONO}`);
+  if (loanIn > 0) {
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#BE123C';
+    ctx.font = `700 12px ${SANS}`;
+    ctx.fillText(`+ Pinj. ${formatRupiah(loanIn)}`, pfx + pCols[1] - 16, pfmY + 20);
+    ctx.fillStyle = '#0F172A';
+    ctx.font = `800 12px ${SANS}`;
+    ctx.fillText(`Total ${formatRupiah(totalKasMasuk)}`, pfx + pCols[1] - 16, pfmY + 35);
+  }
   pfx += pCols[1];
-  drawRpCell(pfx, pCols[2], pfmY, payload.totalPengeluaran, '#DC2626', `800 17px ${MONO}`);
+  drawRpCell(pfx, pCols[2], pfy + tableFooterH / 2, payload.totalPengeluaran, '#DC2626', `800 17px ${MONO}`);
   pfx += pCols[2];
   drawRpCell(
     pfx,
     pCols[3],
-    pfmY,
+    pfy + tableFooterH / 2,
     payload.saldoBersih,
     payload.saldoBersih >= 0 ? '#047857' : '#DC2626',
     `800 17px ${MONO}`
@@ -840,7 +846,7 @@ export async function downloadSummaryReportAsJpg(
 
   // Auto-download JPG
   const blob = await new Promise<Blob | null>((resolve) =>
-    canvas.toBlob(resolve, 'image/jpeg', 0.94)
+    canvas.toBlob(resolve, 'image/jpeg', 0.95)
   );
   if (!blob) {
     throw new Error('Gagal membuat file JPG');
@@ -898,22 +904,20 @@ export async function downloadCorporateReportAsJpg(
   const MONO = REPORT_MONO;
 
   const rowCount = Math.max(1, payload.rows.length);
-  const isDense = rowCount > 20;
-  const isUltraDense = rowCount > 36;
-  const headerStripH = isUltraDense ? 198 : isDense ? 216 : 236;
-  const kpiY = headerStripH + (isUltraDense ? 18 : 26);
-  const kpiH = isUltraDense ? 84 : isDense ? 92 : 100;
-  const tableTop = kpiY + kpiH + (isUltraDense ? 16 : 22);
-  const headerH = isUltraDense ? 48 : isDense ? 54 : 62;
-  const footerH = isUltraDense ? 62 : isDense ? 68 : 74;
+  const headerStripH = 236;
+  const kpiY = headerStripH + 26;
+  const kpiH = 104;
+  const tableTop = kpiY + kpiH + 22;
+  const headerH = 60;
+  const footerH = 74;
   const bottomReserve = 74;
 
   const colWidths = [74, 240, 500, 290, 250, 488, 320]; // sums to 2162
   const baseRowH = Math.max(
-    40,
-    Math.min(60, Math.floor((BASE_PAGE_H - tableTop - bottomReserve - headerH - footerH) / rowCount))
+    64,
+    Math.min(76, Math.floor((BASE_PAGE_H - tableTop - bottomReserve - headerH - footerH) / rowCount))
   );
-  const fSize = baseRowH < 46 ? 14 : 16.5;
+  const fSize = 21.5;
   const lineH = Math.round(fSize * 1.32);
 
   const scratchCtx = document.createElement('canvas').getContext('2d');
@@ -929,7 +933,7 @@ export async function downloadCorporateReportAsJpg(
     scratchCtx.font = `500 ${fSize - 1.5}px ${SANS}`;
     const updLines = wrapTextFull(scratchCtx, r.updatedLabel, colWidths[6] - 32);
     const maxLines = Math.max(dateLines.length, descLines.length, noteLines.length, updLines.length);
-    const height = Math.max(baseRowH, maxLines * lineH + 22);
+    const height = Math.max(baseRowH, maxLines * lineH + 24);
     return { dateLines, descLines, noteLines, updLines, height };
   });
 
@@ -938,11 +942,7 @@ export async function downloadCorporateReportAsJpg(
   const neededPageH = tableTop + tableH + bottomReserve;
   const PAGE_H = neededPageH > BASE_PAGE_H ? neededPageH : BASE_PAGE_H;
 
-  const canvas = document.createElement('canvas');
-  canvas.width = PAGE_W;
-  canvas.height = PAGE_H;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('Canvas 2D context unavailable');
+  const { canvas, ctx } = createHdCanvas(PAGE_W, PAGE_H, 2);
 
   ctx.fillStyle = '#FFFFFF';
   ctx.fillRect(0, 0, PAGE_W, PAGE_H);
@@ -965,12 +965,12 @@ export async function downloadCorporateReportAsJpg(
     metaText: `Filter: ${payload.filterLabel}`,
   });
 
-  // 4 KPI Cards matching the exact web reference model
-  const kpiGap = 22;
-  const kpiW = (CONTENT_W - kpiGap * 3) / 4;
+  // 3 Clean KPI Cards (without redundant Sudah Dibayar card)
+  const kpiGap = 24;
+  const kpiW = (CONTENT_W - kpiGap * 2) / 3;
   const kpiCards = [
     {
-      label: 'Total Tagihan Corporate',
+      label: 'Total Piutang Corporate',
       value: formatRupiah(payload.totalAmount),
       sub: '',
       bg: '#FFFDF2',
@@ -989,17 +989,6 @@ export async function downloadCorporateReportAsJpg(
       labelColor: '#991B1B',
       labelWeight: '500',
       valueColor: '#DC2626',
-      subColor: '#64748B',
-    },
-    {
-      label: 'Sudah Dibayar (Lunas)',
-      value: formatRupiah(payload.paidAmount),
-      sub: 'Masuk Pemasukan Bulanan & Tahunan',
-      bg: '#FFFFFF',
-      border: '#A7F3D0',
-      labelColor: '#065F46',
-      labelWeight: '500',
-      valueColor: '#047857',
       subColor: '#64748B',
     },
     {
@@ -1080,7 +1069,7 @@ export async function downloadCorporateReportAsJpg(
       ctx.stroke();
     }
     ctx.fillStyle = '#FFFFFF';
-    ctx.font = `700 ${isUltraDense ? 13.5 : 17}px ${SANS}`;
+    ctx.font = `700 17px ${SANS}`;
     ctx.textBaseline = 'middle';
     ctx.textAlign = i === 0 || i === 4 ? 'center' : i === 3 ? 'right' : 'left';
     const tx = i === 0 || i === 4 ? hx + colWidths[i] / 2 : i === 3 ? hx + colWidths[i] - 18 : hx + 18;
@@ -1188,7 +1177,7 @@ export async function downloadCorporateReportAsJpg(
   ctx.textAlign = 'right';
   ctx.fillStyle = '#334155';
   ctx.font = `800 18px ${SANS}`;
-  ctx.fillText(`TOTAL TAGIHAN CORPORATE (${payload.year})`, PAD_X + labelSpanW - 20, fy + footerH / 2);
+  ctx.fillText(`TOTAL PIUTANG CORPORATE (${payload.year})`, PAD_X + labelSpanW - 20, fy + footerH / 2);
 
   const amtX = PAD_X + labelSpanW;
   ctx.fillStyle = '#B45309';
@@ -1199,11 +1188,9 @@ export async function downloadCorporateReportAsJpg(
   ctx.fillText(payload.totalAmount.toLocaleString('id-ID'), amtX + colWidths[3] - 18, fy + footerH / 2);
 
   ctx.textAlign = 'left';
-  ctx.fillStyle = '#047857';
-  ctx.font = `700 16px ${SANS}`;
-  ctx.fillText(`Lunas: ${formatRupiah(payload.paidAmount)}`, amtX + colWidths[3] + 24, fy + footerH * 0.36);
   ctx.fillStyle = '#DC2626';
-  ctx.fillText(`Belum Dibayar: ${formatRupiah(payload.unpaidAmount)}`, amtX + colWidths[3] + 24, fy + footerH * 0.68);
+  ctx.font = `700 18.5px ${SANS}`;
+  ctx.fillText(`Belum Dibayar: ${formatRupiah(payload.unpaidAmount)}`, amtX + colWidths[3] + 24, fy + footerH / 2);
   ctx.restore();
 
   ctx.save();
@@ -1224,7 +1211,7 @@ export async function downloadCorporateReportAsJpg(
   });
 
   const fileName = `PENGIRIMAN_CORPORATE_${payload.year}.jpg`;
-  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.94));
+  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.95));
   if (!blob) throw new Error('Gagal membuat file JPG');
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
@@ -1290,10 +1277,6 @@ export async function downloadSubAgenReportAsJpg(
   // Dynamic wrapping heights — NEVER clip text with ellipsis!
   const sumRowCount = Math.max(1, payload.summaryRows.length);
   const detRowCount = Math.max(1, payload.detailRows.length);
-  const maxRows = Math.max(sumRowCount, detRowCount);
-  const isDense = maxRows > 20;
-  const isUltraDense = maxRows > 36;
-
   const colGap = 28;
   const leftW = Math.floor(CONTENT_W * 0.44);
   const rightW = CONTENT_W - leftW - colGap;
@@ -1313,20 +1296,20 @@ export async function downloadSubAgenReportAsJpg(
     rightW - Math.round(rightW * 0.17) - Math.round(rightW * 0.19) - Math.round(rightW * 0.42),
   ];
 
-  const headerStripH = isUltraDense ? 198 : isDense ? 216 : 236;
-  const kpiY = headerStripH + (isUltraDense ? 18 : 26);
-  const kpiH = isUltraDense ? 84 : isDense ? 92 : 100;
-  const panelTop = kpiY + kpiH + (isUltraDense ? 14 : 20);
-  const titleH = isUltraDense ? 32 : 40;
-  const headerH = isUltraDense ? 46 : isDense ? 50 : 56;
-  const sumFootH = isUltraDense ? 48 : 54;
+  const headerStripH = 236;
+  const kpiY = headerStripH + 26;
+  const kpiH = 104;
+  const panelTop = kpiY + kpiH + 20;
+  const titleH = 40;
+  const headerH = 56;
+  const sumFootH = 54;
   const bottomReserve = 74;
 
   const baseAvailRowsH = BASE_PAGE_H - panelTop - titleH - headerH - sumFootH - bottomReserve;
-  const lBaseRowH = Math.max(36, Math.min(50, Math.floor(baseAvailRowsH / sumRowCount)));
-  const rBaseRowH = Math.max(36, Math.min(50, Math.floor(baseAvailRowsH / detRowCount)));
-  const lFont = lBaseRowH < 40 ? 13 : 14.5;
-  const rFont = rBaseRowH < 40 ? 12.5 : 14.5;
+  const lBaseRowH = Math.max(46, Math.min(54, Math.floor(baseAvailRowsH / sumRowCount)));
+  const rBaseRowH = Math.max(46, Math.min(54, Math.floor(baseAvailRowsH / detRowCount)));
+  const lFont = 15.5;
+  const rFont = 15.5;
   const lLineH = Math.round(lFont * 1.32);
   const rLineH = Math.round(rFont * 1.32);
 
@@ -1336,7 +1319,7 @@ export async function downloadSubAgenReportAsJpg(
   const lMeasured = payload.summaryRows.map((r) => {
     scratchCtx.font = `600 ${lFont}px ${SANS}`;
     const lines = wrapTextFull(scratchCtx, r.name, lCols[0] - 42);
-    const height = Math.max(lBaseRowH, lines.length * lLineH + 18);
+    const height = Math.max(lBaseRowH, lines.length * lLineH + 20);
     return { lines, height };
   });
   const rMeasured = payload.detailRows.map((d) => {
@@ -1348,7 +1331,7 @@ export async function downloadSubAgenReportAsJpg(
     const descCombined = d.notes ? `${d.description} · ${d.notes}` : d.description;
     const descLines = wrapTextFull(scratchCtx, descCombined, rCols[2] - 26);
     const maxL = Math.max(dateLines.length, nameLines.length, descLines.length);
-    const height = Math.max(rBaseRowH, maxL * rLineH + 18);
+    const height = Math.max(rBaseRowH, maxL * rLineH + 20);
     return { dateLines, nameLines, descLines, height };
   });
 
@@ -1359,11 +1342,7 @@ export async function downloadSubAgenReportAsJpg(
   const neededPageH = panelTop + titleH + Math.max(lTableH, rTableH) + bottomReserve;
   const PAGE_H = neededPageH > BASE_PAGE_H ? neededPageH : BASE_PAGE_H;
 
-  const canvas = document.createElement('canvas');
-  canvas.width = PAGE_W;
-  canvas.height = PAGE_H;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('Canvas 2D context unavailable');
+  const { canvas, ctx } = createHdCanvas(PAGE_W, PAGE_H, 2);
 
   ctx.fillStyle = '#FFFFFF';
   ctx.fillRect(0, 0, PAGE_W, PAGE_H);
@@ -1483,7 +1462,7 @@ export async function downloadSubAgenReportAsJpg(
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
   ctx.fillStyle = palette.headerBg;
-  ctx.font = `800 ${isUltraDense ? 16 : 20}px ${SANS}`;
+  ctx.font = `800 20px ${SANS}`;
   ctx.fillText(`RINGKASAN SUB AGEN (${payload.summaryRows.length})`, leftX, panelTop + titleH * 0.46);
 
   const lTableTop = panelTop + titleH;
@@ -1510,7 +1489,7 @@ export async function downloadSubAgenReportAsJpg(
       ctx.stroke();
     }
     ctx.fillStyle = '#FFFFFF';
-    ctx.font = `700 ${isUltraDense ? 12.5 : 15}px ${SANS}`;
+    ctx.font = `700 15.5px ${SANS}`;
     ctx.textAlign = lAligns[i];
     ctx.fillText(
       h,
@@ -1602,7 +1581,7 @@ export async function downloadSubAgenReportAsJpg(
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
   ctx.fillStyle = palette.headerBg;
-  ctx.font = `800 ${isUltraDense ? 16 : 20}px ${SANS}`;
+  ctx.font = `800 20px ${SANS}`;
   ctx.fillText('RINCIAN PENGELUARAN SUB AGEN', rightX, panelTop + titleH * 0.46);
 
   const rTableTop = panelTop + titleH;
@@ -1629,7 +1608,7 @@ export async function downloadSubAgenReportAsJpg(
       ctx.stroke();
     }
     ctx.fillStyle = '#FFFFFF';
-    ctx.font = `700 ${isUltraDense ? 12.5 : 15}px ${SANS}`;
+    ctx.font = `700 15.5px ${SANS}`;
     ctx.textAlign = rAligns[i];
     ctx.fillText(h, rAligns[i] === 'right' ? rhx + cw - 14 : rhx + 14, rTableTop + headerH / 2);
     rhx += cw;
@@ -1723,7 +1702,7 @@ export async function downloadSubAgenReportAsJpg(
     downloadedAtLabel: formatNowLocalTz(),
   });
 
-  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.94));
+  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.95));
   if (!blob) throw new Error('Gagal membuat file JPG');
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
@@ -1833,11 +1812,7 @@ export async function downloadDebtReportAsJpg(payload: DebtReportJpgPayload): Pr
   const neededH = tableTop + tableHeaderH + bodyH + footerRowH + bottomReserve;
   const PAGE_H = Math.max(BASE_PAGE_H, neededH);
 
-  const canvas = document.createElement('canvas');
-  canvas.width = PAGE_W;
-  canvas.height = PAGE_H;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('Canvas 2D context unavailable');
+  const { canvas, ctx } = createHdCanvas(PAGE_W, PAGE_H, 2);
 
   ctx.fillStyle = '#FFFFFF';
   ctx.fillRect(0, 0, PAGE_W, PAGE_H);
@@ -1859,10 +1834,10 @@ export async function downloadDebtReportAsJpg(payload: DebtReportJpgPayload): Pr
     metaText: 'Dokumen Keuangan Resmi',
   });
 
-  // 4 Compact KPI Cards
+  // 3 Clean KPI Cards (without redundant Total Sudah Dibayar card)
   const kpiY = headerH + kpiGapY;
-  const kpiGap = 16;
-  const kpiW = (CONTENT_W - kpiGap * 3) / 4;
+  const kpiGap = 20;
+  const kpiW = (CONTENT_W - kpiGap * 2) / 3;
   const kpis = [
     {
       label: 'Utang Harian Belum Dibayar',
@@ -1887,14 +1862,6 @@ export async function downloadDebtReportAsJpg(payload: DebtReportJpgPayload): Pr
       border: '#FECDD3',
       bg: '#FFF1F2',
       valColor: '#BE123C',
-    },
-    {
-      label: 'Total Sudah Dibayar',
-      value: formatRupiah(payload.totalPaid),
-      sub: 'Termasuk cicilan & pelunasan',
-      border: '#A7F3D0',
-      bg: '#ECFDF5',
-      valColor: '#047857',
     },
   ];
   kpis.forEach((k, i) => {
@@ -2124,7 +2091,7 @@ export async function downloadDebtReportAsJpg(payload: DebtReportJpgPayload): Pr
     downloadedAtLabel: formatNowLocalTz(),
   });
 
-  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.94));
+  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.95));
   if (!blob) throw new Error('Gagal membuat file JPG');
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
@@ -2178,45 +2145,39 @@ export async function downloadCodReportAsJpg(payload: CodReportJpgPayload): Prom
   const MONO = REPORT_MONO;
   const { logoImg, mascotImg, isTransparentLogo } = await loadReportAssets(palette);
 
-  const rowCount = Math.max(1, payload.rows.length);
-  const isDense = rowCount > 20;
-  const isUltraDense = rowCount > 36;
-  const headerStripH = isUltraDense ? 198 : isDense ? 216 : 236;
-  const kpiY = headerStripH + (isUltraDense ? 18 : 26);
-  const kpiH = isUltraDense ? 84 : isDense ? 92 : 100;
-  const tableTop = kpiY + kpiH + (isUltraDense ? 16 : 22);
-  const headerH = isUltraDense ? 48 : isDense ? 54 : 62;
-  const footerH = isUltraDense ? 62 : isDense ? 68 : 74;
+  const headerStripH = 236;
+  const kpiY = headerStripH + 26;
+  const kpiH = 104;
+  const tableTop = kpiY + kpiH + 22;
+  const headerH = 60;
+  const footerH = 74;
   const bottomReserve = 74;
 
   // 8 columns summing to CONTENT_W (2162px)
   const colWidths = [70, 178, 380, 210, 190, 260, 274, 600];
   const sumW = colWidths.reduce((a, b) => a + b, 0);
   if (sumW !== CONTENT_W) colWidths[7] += CONTENT_W - sumW;
-  const headers = ['No', 'Tanggal', 'Penerima / Tujuan', 'No. Resi', 'Status', 'Total Tagihan', 'Metode Bayar', 'Catatan / Update'];
+  const headers = ['No', 'Tanggal', 'Tujuan', 'No. Resi', 'Status', 'Biaya COD', 'Metode Bayar', 'Catatan / Update'];
   const aligns: CanvasTextAlign[] = ['center', 'left', 'left', 'left', 'center', 'right', 'left', 'left'];
 
-  const fSize = isUltraDense ? 13.5 : isDense ? 14.5 : 16;
+  const fSize = 21;
   const lineH = Math.round(fSize * 1.32);
 
   const scratchCtx = document.createElement('canvas').getContext('2d');
   if (!scratchCtx) throw new Error('Canvas 2D context unavailable');
 
   const measuredRows = payload.rows.map((r) => {
+    const destText = (r.destination || r.recipient || '—').trim();
     scratchCtx.font = `700 ${fSize}px ${SANS}`;
-    const recLines = wrapTextFull(
-      scratchCtx,
-      r.destination ? `${r.recipient} (${r.destination})` : r.recipient,
-      colWidths[2] - 28
-    );
-    scratchCtx.font = `500 ${fSize - 1.5}px ${SANS}`;
+    const recLines = wrapTextFull(scratchCtx, destText, colWidths[2] - 28);
+    scratchCtx.font = `500 ${fSize - 1}px ${SANS}`;
     const metaText = [r.notes, r.updatedLabel, r.restoredLabel].filter(Boolean).join(' · ') || '—';
     const metaLines = wrapTextFull(scratchCtx, metaText, colWidths[7] - 28);
     const maxLines = Math.max(recLines.length, metaLines.length);
     return {
       recLines,
       metaLines,
-      height: Math.max(52, maxLines * lineH + 22),
+      height: Math.max(54, maxLines * lineH + 24),
     };
   });
 
@@ -2224,11 +2185,7 @@ export async function downloadCodReportAsJpg(payload: CodReportJpgPayload): Prom
   const tableH = headerH + bodyH + footerH;
   const PAGE_H = Math.max(BASE_PAGE_H, tableTop + tableH + bottomReserve);
 
-  const canvas = document.createElement('canvas');
-  canvas.width = PAGE_W;
-  canvas.height = PAGE_H;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('Canvas 2D context unavailable');
+  const { canvas, ctx } = createHdCanvas(PAGE_W, PAGE_H, 2);
 
   ctx.fillStyle = '#FFFFFF';
   ctx.fillRect(0, 0, PAGE_W, PAGE_H);
@@ -2250,11 +2207,11 @@ export async function downloadCodReportAsJpg(payload: CodReportJpgPayload): Prom
     metaText: `Filter: ${payload.filterLabel}`,
   });
 
-  const kpiGap = 22;
-  const kpiW = (CONTENT_W - kpiGap * 3) / 4;
+  const kpiGap = 24;
+  const kpiW = (CONTENT_W - kpiGap * 2) / 3;
   const kpiCards = [
     {
-      label: 'Total Tagihan COD',
+      label: 'Total Biaya COD',
       value: formatRupiah(payload.totalAmount),
       sub: `${payload.rows.length} paket COD`,
       bg: '#F0FDFA',
@@ -2270,15 +2227,6 @@ export async function downloadCodReportAsJpg(payload: CodReportJpgPayload): Prom
       border: '#FECACA',
       labelColor: '#991B1B',
       valueColor: '#DC2626',
-    },
-    {
-      label: 'Sudah Dibayar (Lunas)',
-      value: formatRupiah(payload.paidAmount),
-      sub: 'Masuk Pemasukan & Saldo',
-      bg: '#FFFFFF',
-      border: '#A7F3D0',
-      labelColor: '#065F46',
-      valueColor: '#047857',
     },
     {
       label: 'Total Pengiriman',
@@ -2337,7 +2285,7 @@ export async function downloadCodReportAsJpg(payload: CodReportJpgPayload): Prom
       ctx.stroke();
     }
     ctx.fillStyle = '#FFFFFF';
-    ctx.font = `700 ${isUltraDense ? 13.5 : 16}px ${SANS}`;
+    ctx.font = `700 16.5px ${SANS}`;
     ctx.textBaseline = 'middle';
     ctx.textAlign = aligns[i];
     const tx = aligns[i] === 'center' ? hx + colWidths[i] / 2 : aligns[i] === 'right' ? hx + colWidths[i] - 16 : hx + 16;
@@ -2449,10 +2397,8 @@ export async function downloadCodReportAsJpg(payload: CodReportJpgPayload): Prom
 
   ctx.textAlign = 'right';
   ctx.fillStyle = '#0F766E';
-  ctx.font = `800 20px ${MONO}`;
-  ctx.fillText(`Total: ${formatRupiah(payload.totalAmount)}`, PAD_X + CONTENT_W - 430, cy + footerH / 2);
-  ctx.fillStyle = '#047857';
-  ctx.fillText(`Lunas: ${formatRupiah(payload.paidAmount)}`, PAD_X + CONTENT_W - 20, cy + footerH / 2);
+  ctx.font = `800 22px ${MONO}`;
+  ctx.fillText(`Total: ${formatRupiah(payload.totalAmount)}`, PAD_X + CONTENT_W - 24, cy + footerH / 2);
   ctx.restore();
 
   drawThemedReportFooter({
@@ -2466,7 +2412,358 @@ export async function downloadCodReportAsJpg(payload: CodReportJpgPayload): Prom
 
   const safeFilter = payload.filterLabel.replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_+|_+$/g, '').toUpperCase();
   const fileName = `COD_${safeFilter || payload.year}.jpg`;
-  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.94));
+  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.95));
+  if (!blob) throw new Error('Gagal membuat file JPG');
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = fileName;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+  return fileName;
+}
+
+export interface DetailReportJpgRow {
+  no: number;
+  dateLabel: string;
+  description: string;
+  pemasukan: number;
+  pengeluaran: number;
+  notes: string;
+  updatedLabel: string;
+  isPiutang?: boolean;
+  isBorrow?: boolean;
+}
+
+export interface DetailReportJpgPayload {
+  title: string;
+  periodLabel: string;
+  rows: DetailReportJpgRow[];
+  totalPemasukan: number;
+  totalPiutang: number;
+  totalPinjaman: number;
+  totalPengeluaran: number;
+  routeKey?: HolidayRouteKey;
+}
+
+/**
+ * Exports a clean, HD, large-font JPG for any Category / Donut Chart Detail modal.
+ */
+export async function downloadDetailReportAsJpg(
+  payload: DetailReportJpgPayload
+): Promise<string> {
+  const palette = resolveReportCanvasPalette(undefined, payload.routeKey || 'monthly');
+  const { logoImg, mascotImg, isTransparentLogo } = await loadReportAssets(palette);
+
+  const headerStripH = 236;
+  const kpiY = headerStripH + 22;
+  const kpiH = 122;
+  const tableTop = kpiY + kpiH + 22;
+  const headerH = 66;
+  const footerH = 74;
+  const bottomReserve = 78;
+
+  // 7 columns summing to CONTENT_W (2162px)
+  const colWidths = [74, 210, 480, 260, 260, 520, 358];
+  const headers = ['No', 'Tanggal', 'Nama Pengeluaran / Pemasukan', 'Pemasukan', 'Pengeluaran', 'Keterangan', 'Jam & Pengupdate'];
+  const aligns: CanvasTextAlign[] = ['center', 'left', 'left', 'right', 'right', 'left', 'left'];
+
+  const fSize = 22;
+  const lineH = Math.round(fSize * 1.32);
+
+  const scratchCtx = document.createElement('canvas').getContext('2d');
+  if (!scratchCtx) throw new Error('Canvas 2D context unavailable');
+
+  const measured = payload.rows.map((r) => {
+    scratchCtx.font = `600 ${fSize - 1}px ${REPORT_SANS}`;
+    const dateLines = wrapTextFull(scratchCtx, r.dateLabel, colWidths[1] - 28);
+    scratchCtx.font = `700 ${fSize}px ${REPORT_SANS}`;
+    const descLines = wrapTextFull(scratchCtx, r.description, colWidths[2] - 28);
+    scratchCtx.font = `500 ${fSize - 1}px ${REPORT_SANS}`;
+    const noteLines = wrapTextFull(scratchCtx, r.notes || '—', colWidths[5] - 28);
+    scratchCtx.font = `500 ${fSize - 2}px ${REPORT_SANS}`;
+    const updLines = wrapTextFull(scratchCtx, r.updatedLabel || '—', colWidths[6] - 28);
+    const maxLines = Math.max(dateLines.length, descLines.length, noteLines.length, updLines.length);
+    return {
+      dateLines,
+      descLines,
+      noteLines,
+      updLines,
+      height: Math.max(66, maxLines * lineH + 26),
+    };
+  });
+
+  const bodyH = payload.rows.length === 0 ? 84 : measured.reduce((s, m) => s + m.height, 0);
+  const tableH = headerH + bodyH + footerH;
+  const PAGE_H = Math.max(BASE_PAGE_H, tableTop + tableH + bottomReserve);
+
+  const { canvas, ctx } = createHdCanvas(PAGE_W, PAGE_H, 2);
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, PAGE_W, PAGE_H);
+
+  drawThemedReportHeader({
+    ctx,
+    pageW: PAGE_W,
+    padX: PAD_X,
+    headerH: headerStripH,
+    palette,
+    logoImg,
+    mascotImg,
+    isTransparentLogo,
+    docBadge: 'RINCIAN TRANSAKSI',
+    titleText: payload.title,
+    updateText: `Periode: ${payload.periodLabel} · ${payload.rows.length} transaksi`,
+    metaText: 'Dokumen Keuangan Resmi',
+  });
+
+  const kpiCards: Array<{ label: string; value: string; bg: string; border: string; color: string }> = [
+    {
+      label: 'Total Pemasukan',
+      value: formatRupiah(payload.totalPemasukan),
+      bg: '#FFFFFF',
+      border: '#CBD5E1',
+      color: '#0040C0',
+    },
+    {
+      label: 'Total Pengeluaran',
+      value: formatRupiah(payload.totalPengeluaran),
+      bg: '#FFFFFF',
+      border: '#FECACA',
+      color: '#DC2626',
+    },
+  ];
+  if (payload.totalPiutang > 0) {
+    kpiCards.push({
+      label: 'Piutang Belum Lunas',
+      value: formatRupiah(payload.totalPiutang),
+      bg: '#FFFDF2',
+      border: '#FDE68A',
+      color: '#B45309',
+    });
+  } else if (payload.totalPinjaman > 0) {
+    kpiCards.push({
+      label: 'Pinjaman Masuk',
+      value: formatRupiah(payload.totalPinjaman),
+      bg: '#FFF1F2',
+      border: '#FECDD3',
+      color: '#BE123C',
+    });
+  } else {
+    kpiCards.push({
+      label: 'Jumlah Transaksi',
+      value: `${payload.rows.length} baris`,
+      bg: '#F8FAFC',
+      border: '#CBD5E1',
+      color: '#002B7F',
+    });
+  }
+
+  const kpiGap = 24;
+  const kpiW = (CONTENT_W - kpiGap * (kpiCards.length - 1)) / kpiCards.length;
+  kpiCards.forEach((card, idx) => {
+    const cx = PAD_X + idx * (kpiW + kpiGap);
+    ctx.save();
+    drawRoundedRect(ctx, cx, kpiY, kpiW, kpiH, 16);
+    ctx.fillStyle = card.bg;
+    ctx.fill();
+    ctx.strokeStyle = card.border;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.restore();
+
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.fillStyle = '#475569';
+    ctx.font = `700 17px ${REPORT_SANS}`;
+    ctx.fillText(card.label, cx + 22, kpiY + 20);
+
+    const valSz = fitSingleLineFontSize(ctx, card.value, kpiW - 44, '800', REPORT_MONO, 34, 18);
+    ctx.fillStyle = card.color;
+    ctx.font = `800 ${valSz}px ${REPORT_MONO}`;
+    ctx.fillText(card.value, cx + 22, kpiY + 54);
+  });
+
+  ctx.save();
+  drawRoundedRect(ctx, PAD_X, tableTop, CONTENT_W, tableH, 12);
+  ctx.clip();
+
+  ctx.fillStyle = palette.headerBg;
+  ctx.fillRect(PAD_X, tableTop, CONTENT_W, headerH);
+  ctx.fillStyle = palette.accentSoft;
+  ctx.fillRect(PAD_X, tableTop + headerH - 3, CONTENT_W, 3);
+
+  let hx = PAD_X;
+  headers.forEach((h, i) => {
+    if (i > 0) {
+      ctx.strokeStyle = 'rgba(255,255,255,0.2)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(hx, tableTop);
+      ctx.lineTo(hx, tableTop + headerH);
+      ctx.stroke();
+    }
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = `700 20px ${REPORT_SANS}`;
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = aligns[i];
+    const tx = aligns[i] === 'center' ? hx + colWidths[i] / 2 : aligns[i] === 'right' ? hx + colWidths[i] - 16 : hx + 16;
+    ctx.fillText(h, tx, tableTop + headerH / 2);
+    hx += colWidths[i];
+  });
+
+  let cy = tableTop + headerH;
+  if (payload.rows.length === 0) {
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(PAD_X, cy, CONTENT_W, bodyH);
+    ctx.fillStyle = '#94A3B8';
+    ctx.font = `500 20px ${REPORT_SANS}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('Tidak ada rincian transaksi.', PAD_X + CONTENT_W / 2, cy + bodyH / 2);
+    cy += bodyH;
+  } else {
+    payload.rows.forEach((r, idx) => {
+      const m = measured[idx];
+      const rh = m.height;
+      ctx.fillStyle = r.isPiutang ? '#FFFBEB' : r.isBorrow ? '#FFF1F2' : idx % 2 === 0 ? '#FFFFFF' : '#F8FAFC';
+      ctx.fillRect(PAD_X, cy, CONTENT_W, rh);
+      ctx.strokeStyle = '#E2E8F0';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(PAD_X, cy + rh);
+      ctx.lineTo(PAD_X + CONTENT_W, cy + rh);
+      ctx.stroke();
+
+      let rx = PAD_X;
+      const midY = cy + rh / 2;
+      const drawLines = (lines: string[], xPos: number) => {
+        const startY = midY - ((lines.length - 1) * lineH) / 2;
+        lines.forEach((ln, li) => ctx.fillText(ln, xPos, startY + li * lineH));
+      };
+      ctx.textBaseline = 'middle';
+
+      colWidths.forEach((cw, ci) => {
+        if (ci > 0) {
+          ctx.strokeStyle = '#E2E8F0';
+          ctx.beginPath();
+          ctx.moveTo(rx, cy);
+          ctx.lineTo(rx, cy + rh);
+          ctx.stroke();
+        }
+        if (ci === 0) {
+          ctx.textAlign = 'center';
+          ctx.fillStyle = '#475569';
+          ctx.font = `700 ${fSize - 1}px ${REPORT_MONO}`;
+          ctx.fillText(String(r.no), rx + cw / 2, midY);
+        } else if (ci === 1) {
+          ctx.textAlign = 'left';
+          ctx.fillStyle = '#334155';
+          ctx.font = `600 ${fSize - 1}px ${REPORT_SANS}`;
+          drawLines(m.dateLines, rx + 14);
+        } else if (ci === 2) {
+          ctx.textAlign = 'left';
+          ctx.fillStyle = '#0F172A';
+          ctx.font = `700 ${fSize}px ${REPORT_SANS}`;
+          drawLines(m.descLines, rx + 14);
+        } else if (ci === 3) {
+          if (r.pemasukan > 0) {
+            ctx.fillStyle = r.isPiutang ? '#B45309' : r.isBorrow ? '#BE123C' : '#0040C0';
+            ctx.font = `700 ${fSize}px ${REPORT_MONO}`;
+            ctx.textAlign = 'left';
+            ctx.fillText('Rp', rx + 14, midY);
+            ctx.textAlign = 'right';
+            ctx.fillText(r.pemasukan.toLocaleString('id-ID'), rx + cw - 14, midY);
+          } else {
+            ctx.textAlign = 'right';
+            ctx.fillStyle = '#CBD5E1';
+            ctx.font = `500 ${fSize}px ${REPORT_MONO}`;
+            ctx.fillText('—', rx + cw - 14, midY);
+          }
+        } else if (ci === 4) {
+          if (r.pengeluaran > 0) {
+            ctx.fillStyle = '#DC2626';
+            ctx.font = `700 ${fSize}px ${REPORT_MONO}`;
+            ctx.textAlign = 'left';
+            ctx.fillText('Rp', rx + 14, midY);
+            ctx.textAlign = 'right';
+            ctx.fillText(r.pengeluaran.toLocaleString('id-ID'), rx + cw - 14, midY);
+          } else {
+            ctx.textAlign = 'right';
+            ctx.fillStyle = '#CBD5E1';
+            ctx.font = `500 ${fSize}px ${REPORT_MONO}`;
+            ctx.fillText('—', rx + cw - 14, midY);
+          }
+        } else if (ci === 5) {
+          ctx.textAlign = 'left';
+          ctx.fillStyle = r.notes ? '#334155' : '#94A3B8';
+          ctx.font = `500 ${fSize - 1}px ${REPORT_SANS}`;
+          drawLines(m.noteLines, rx + 14);
+        } else if (ci === 6) {
+          ctx.textAlign = 'left';
+          ctx.fillStyle = '#475569';
+          ctx.font = `500 ${fSize - 2}px ${REPORT_SANS}`;
+          drawLines(m.updLines, rx + 14);
+        }
+        rx += cw;
+      });
+      cy += rh;
+    });
+  }
+
+  ctx.fillStyle = '#F1F5F9';
+  ctx.fillRect(PAD_X, cy, CONTENT_W, footerH);
+  ctx.strokeStyle = '#94A3B8';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(PAD_X, cy);
+  ctx.lineTo(PAD_X + CONTENT_W, cy);
+  ctx.stroke();
+
+  const labelSpanW = colWidths[0] + colWidths[1] + colWidths[2];
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'right';
+  ctx.fillStyle = '#1E293B';
+  ctx.font = `800 20px ${REPORT_SANS}`;
+  ctx.fillText(`TOTAL ${payload.title.toUpperCase()}`, PAD_X + labelSpanW - 20, cy + footerH / 2);
+
+  let fx = PAD_X + labelSpanW;
+  ctx.fillStyle = '#0040C0';
+  ctx.font = `800 22px ${REPORT_MONO}`;
+  ctx.textAlign = 'left';
+  ctx.fillText('Rp', fx + 14, cy + footerH / 2);
+  ctx.textAlign = 'right';
+  ctx.fillText((payload.totalPemasukan + payload.totalPinjaman).toLocaleString('id-ID'), fx + colWidths[3] - 14, cy + footerH / 2);
+
+  fx += colWidths[3];
+  ctx.fillStyle = '#DC2626';
+  ctx.textAlign = 'left';
+  ctx.fillText('Rp', fx + 14, cy + footerH / 2);
+  ctx.textAlign = 'right';
+  ctx.fillText(payload.totalPengeluaran.toLocaleString('id-ID'), fx + colWidths[4] - 14, cy + footerH / 2);
+  ctx.restore();
+
+  ctx.save();
+  drawRoundedRect(ctx, PAD_X, tableTop, CONTENT_W, tableH, 12);
+  ctx.strokeStyle = '#CBD5E1';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.restore();
+
+  drawThemedReportFooter({
+    ctx,
+    pageW: PAGE_W,
+    pageH: PAGE_H,
+    padX: PAD_X,
+    palette,
+    downloadedAtLabel: formatNowLocalTz(),
+  });
+
+  const safeTitle = payload.title.replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_+|_+$/g, '').toUpperCase();
+  const safePeriod = payload.periodLabel.replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_+|_+$/g, '').toUpperCase();
+  const fileName = `RINCIAN_${safeTitle || 'DETAIL'}_${safePeriod || 'TIKI'}.jpg`;
+  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.95));
   if (!blob) throw new Error('Gagal membuat file JPG');
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');

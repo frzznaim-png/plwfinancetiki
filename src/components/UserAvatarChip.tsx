@@ -1,4 +1,5 @@
 import { useAuth } from '../context/AuthContext';
+import { MarqueeText } from './MarqueeText';
 
 interface UserAvatarChipProps {
   uid?: string | null;
@@ -24,13 +25,13 @@ const FALLBACK_COLORS = [
 ];
 
 export function getAvatarInitials(label: string): string {
-  const clean = label.trim().replace(/^@+/, '');
-  if (!clean) return '?';
+  const clean = label.trim().replace(/^@+/, '').replace(/[^a-zA-Z0-9\s._-]+/g, ' ');
+  if (!clean.trim()) return '?';
   const parts = clean.split(/[\s._-]+/).filter(Boolean);
   if (parts.length >= 2) {
     return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
   }
-  return clean.slice(0, 2).toUpperCase();
+  return parts[0].slice(0, 2).toUpperCase();
 }
 
 export function getAvatarColorClass(seed: string): string {
@@ -110,9 +111,9 @@ export function UserAvatarChip({
         </span>
       )}
       {showName && (
-        <span className={`truncate ${nameClassName}`} title={displayName}>
+        <MarqueeText className={`min-w-0 flex-1 ${nameClassName}`} title={displayName}>
           {displayName}
-        </span>
+        </MarqueeText>
       )}
     </span>
   );
