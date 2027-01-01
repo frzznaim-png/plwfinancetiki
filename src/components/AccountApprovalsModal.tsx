@@ -300,8 +300,8 @@ export function AccountApprovalsModal({
                 <h3 className={`text-base font-bold min-w-0 ${titleFontClass}`}>
                   <MarqueeText>Notifikasi &amp; Izin Akses Akun / Menu</MarqueeText>
                 </h3>
-                <span className={`hidden sm:inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold ${holidayTheme.badgeClass}`}>
-                  {holidayTheme.sidebarChip}
+                <span className="hidden sm:inline-flex items-center text-[11px] font-semibold text-amber-100 whitespace-nowrap drop-shadow-[0_1px_2px_rgba(0,0,0,0.35)]">
+                  · {holidayTheme.sidebarChip}
                 </span>
               </div>
               <p className={`text-[11px] ${holidayTheme.subtitleClass}`}>

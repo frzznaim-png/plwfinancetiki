@@ -351,29 +351,14 @@ export function applyDocumentThemeVars(theme: HolidayTheme | null): void {
   root.style.setProperty('--tiki-accent-soft', rgba(rgb, 0.08));
   root.style.setProperty('--tiki-accent-tint', rgba(rgb, 0.14));
   root.style.setProperty('--tiki-accent-border', rgba(rgb, 0.28));
-  root.style.setProperty(
-    '--tiki-accent-ink-border',
-    concept.inputStyle === 'brutal' ? '#0f172a' : rgba(rgb, 0.3)
-  );
-  root.style.setProperty('--tiki-accent-ring', rgba(rgb, 0.24));
-  root.style.setProperty(
-    '--tiki-input-bg',
-    concept.inputStyle === 'underline'
-      ? 'transparent'
-      : concept.inputStyle === 'brutal'
-        ? '#FFFFFF'
-        : concept.inputStyle === 'soft-tint'
-          ? rgba(rgb, 0.055)
-          : '#FFFFFF'
-  );
-  root.style.setProperty('--tiki-input-radius', concept.inputRadius);
-  root.style.setProperty(
-    '--tiki-input-border-w',
-    concept.inputStyle === 'underline' ? '0px' : concept.inputStyle === 'brutal' ? '2px' : '1px'
-  );
+  root.style.setProperty('--tiki-accent-ink-border', '#E2E8F0');
+  root.style.setProperty('--tiki-accent-ring', rgba(rgb, 0.18));
+  root.style.setProperty('--tiki-input-bg', '#FFFFFF');
+  root.style.setProperty('--tiki-input-radius', '8px');
+  root.style.setProperty('--tiki-input-border-w', '1px');
   root.style.setProperty('--tiki-card-radius', concept.cardRadius);
-  root.style.setProperty('--tiki-card-border-w', concept.cardBorderW);
-  root.style.setProperty('--tiki-card-bg', concept.cardBg);
+  root.style.setProperty('--tiki-card-border-w', '1px');
+  root.style.setProperty('--tiki-card-bg', '#FFFFFF');
   root.style.setProperty('--tiki-btn-radius', concept.btnRadius);
   root.style.setProperty('--tiki-card-shadow', concept.cardShadow);
   root.style.setProperty('--tiki-canvas-bg', concept.canvasBg);

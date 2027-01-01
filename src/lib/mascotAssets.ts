@@ -2,7 +2,10 @@ import type { HolidayMotif, HolidayRouteKey, HolidayTheme } from './holidayTheme
 
 export type MascotSlot = 'banner' | 'login' | 'footer' | 'riddle' | 'sidebar';
 
-const MASCOT_FILE = (numOrSlug: number | string) => `/assets/mascot/mas_tiki_${numOrSlug}.png`;
+const MASCOT_FILE = (numOrSlug: number | string) =>
+  typeof numOrSlug === 'string'
+    ? `/assets/mascot/mas_tiki_${numOrSlug}.png?v=2`
+    : `/assets/mascot/mas_tiki_${numOrSlug}.png`;
 
 /**
  * Maps each major holiday motif (or its explicit yearly fontStyle variant)
@@ -12,21 +15,19 @@ const MASCOT_FILE = (numOrSlug: number | string) => `/assets/mascot/mas_tiki_${n
 export function getHolidayTitleFontClass(theme: HolidayTheme | null): string {
   if (!theme || theme.isHoliday === false) return '';
 
-  // Honor explicit yearly fontStyle variant when provided by the holiday catalog
+  // Honor explicit yearly fontStyle variant with guaranteed-legible upright fonts
   if (theme.fontStyle) {
     switch (theme.fontStyle) {
       case 'cinzel':
         return 'font-holiday-cinzel';
       case 'playfair':
-        return 'font-holiday-playfair';
       case 'playfair-italic':
-        return 'font-holiday-playfair italic';
+      case 'script':
+        return 'font-holiday-playfair';
       case 'righteous':
         return 'font-holiday-righteous';
       case 'fredoka':
         return 'font-holiday-fredoka';
-      case 'script':
-        return 'font-holiday-script';
       case 'serif':
         return 'font-holiday-serif';
       default:
@@ -50,7 +51,6 @@ export function getHolidayTitleFontClass(theme: HolidayTheme | null): string {
     case 'batik':
     case 'buku':
     case 'pers':
-      return 'font-holiday-playfair';
     case 'natal':
     case 'hariibu':
     case 'nyepi':
@@ -60,9 +60,8 @@ export function getHolidayTitleFontClass(theme: HolidayTheme | null): string {
     case 'paskah':
     case 'jumatagung':
     case 'kenaikan':
-      return 'font-holiday-playfair italic';
     case 'valentine':
-      return 'font-holiday-script';
+      return 'font-holiday-playfair';
     case 'tritura':
     case 'kesaktian':
     case 'veteran':

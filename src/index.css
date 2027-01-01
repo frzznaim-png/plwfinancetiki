@@ -24,35 +24,149 @@
   }
 
   .font-holiday-cinzel {
-    font-family: "Cinzel", Georgia, serif;
+    font-family: "Cinzel", "Playfair Display", Georgia, serif;
+    font-weight: 700;
     letter-spacing: 0.03em;
   }
 
   .font-holiday-playfair {
-    font-family: "Playfair Display", Georgia, serif;
-    letter-spacing: 0.01em;
+    font-family: "Playfair Display", "Plus Jakarta Sans", Georgia, serif;
+    font-style: normal;
+    font-weight: 700;
+    letter-spacing: 0.015em;
   }
 
   .font-holiday-righteous {
-    font-family: "Righteous", "Plus Jakarta Sans", sans-serif;
-    letter-spacing: 0.025em;
+    font-family: "Plus Jakarta Sans", "Outfit", system-ui, sans-serif;
+    font-weight: 800;
+    letter-spacing: 0.015em;
   }
 
   .font-holiday-fredoka {
     font-family: "Fredoka", "Plus Jakarta Sans", sans-serif;
-    letter-spacing: 0.01em;
+    font-weight: 600;
+    letter-spacing: 0.015em;
   }
 
   .font-holiday-script {
-    font-family: "Great Vibes", "Playfair Display", Georgia, serif;
-    letter-spacing: 0.02em;
-    font-weight: 400;
+    font-family: "Playfair Display", "Plus Jakarta Sans", Georgia, serif;
+    font-style: normal;
+    font-weight: 700;
+    letter-spacing: 0.015em;
   }
 
   .font-holiday-serif {
-    font-family: "Merriweather", Georgia, serif;
-    letter-spacing: 0.01em;
+    font-family: "Merriweather", "Plus Jakarta Sans", Georgia, serif;
+    font-weight: 700;
+    letter-spacing: 0.015em;
   }
+}
+
+/* Unique per-theme Welcome Opening choreography */
+@keyframes tikiWlRise {
+  from { opacity: 0; transform: translateY(34px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes tikiWlZoom {
+  from { opacity: 0; transform: scale(0.84); }
+  to { opacity: 1; transform: scale(1); }
+}
+@keyframes tikiWlSlideL {
+  from { opacity: 0; transform: translateX(-48px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+@keyframes tikiWlSlideR {
+  from { opacity: 0; transform: translateX(48px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+@keyframes tikiWlUnfold {
+  from { opacity: 0; transform: scaleY(0.76) translateY(14px); filter: blur(4px); }
+  to { opacity: 1; transform: scaleY(1) translateY(0); filter: blur(0); }
+}
+@keyframes tikiWlFloat {
+  from { opacity: 0; transform: translateY(-18px) scale(0.96); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes tikiWlDrop {
+  from { opacity: 0; transform: translateY(-42px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes tikiWlPulse {
+  0% { opacity: 0; transform: scale(0.92); }
+  65% { opacity: 1; transform: scale(1.03); }
+  100% { opacity: 1; transform: scale(1); }
+}
+@keyframes tikiWlWave {
+  from { opacity: 0; transform: translateX(-28px) translateY(16px); }
+  to { opacity: 1; transform: translateX(0) translateY(0); }
+}
+@keyframes tikiWlDiagonal {
+  from { opacity: 0; transform: translate(-36px, 28px); }
+  to { opacity: 1; transform: translate(0, 0); }
+}
+@keyframes tikiWlWipe {
+  from { opacity: 0; clip-path: inset(0 100% 0 0); }
+  to { opacity: 1; clip-path: inset(0 0 0 0); }
+}
+@keyframes tikiWlCurtainL {
+  from { transform: translateX(0); }
+  to { transform: translateX(-100%); }
+}
+@keyframes tikiWlCurtainR {
+  from { transform: translateX(0); }
+  to { transform: translateX(100%); }
+}
+
+.tiki-wl-rise { animation: tikiWlRise 0.85s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.tiki-wl-zoom { animation: tikiWlZoom 0.8s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.tiki-wl-slide-l { animation: tikiWlSlideL 0.8s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.tiki-wl-slide-r { animation: tikiWlSlideR 0.8s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.tiki-wl-unfold { animation: tikiWlUnfold 0.9s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.tiki-wl-float { animation: tikiWlFloat 0.95s ease-out both; }
+.tiki-wl-drop { animation: tikiWlDrop 0.85s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.tiki-wl-pulse { animation: tikiWlPulse 0.85s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.tiki-wl-wave { animation: tikiWlWave 0.9s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.tiki-wl-diagonal { animation: tikiWlDiagonal 0.8s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.tiki-wl-wipe { animation: tikiWlWipe 0.85s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.tiki-wl-curtain-l { animation: tikiWlCurtainL 1.1s cubic-bezier(0.77, 0, 0.175, 1) 0.15s both; }
+.tiki-wl-curtain-r { animation: tikiWlCurtainR 1.1s cubic-bezier(0.77, 0, 0.175, 1) 0.15s both; }
+
+/* Luminous 3D studio renders on pure black background blend cleanly without boxes */
+@keyframes tiki3dFloat {
+  0%, 100% {
+    transform: perspective(900px) translateY(0px) rotateY(-4deg) rotateX(2deg);
+  }
+  50% {
+    transform: perspective(900px) translateY(-6px) rotateY(4deg) rotateX(-2deg);
+  }
+}
+
+@keyframes tiki3dFloatSlow {
+  0%, 100% {
+    transform: perspective(1000px) translateY(0px) rotateY(-6deg) rotateX(2deg) scale(1);
+  }
+  50% {
+    transform: perspective(1000px) translateY(-10px) rotateY(6deg) rotateX(-2deg) scale(1.03);
+  }
+}
+
+.tiki-3d-prop {
+  filter: drop-shadow(0 8px 16px rgba(0, 0, 0, 0.32));
+  will-change: transform;
+}
+
+.tiki-3d-float {
+  animation: tiki3dFloat 5.6s ease-in-out infinite;
+}
+
+.tiki-3d-float-slow {
+  animation: tiki3dFloatSlow 7.4s ease-in-out infinite;
+}
+
+.tiki-3d-svg-depth {
+  filter: drop-shadow(0 8px 14px rgba(0, 0, 0, 0.34));
+  transform: perspective(800px) rotateX(3deg);
+  overflow: visible;
 }
 
 /* Custom sleek scrollbars for ledger tables */
@@ -1582,7 +1696,9 @@
   .tiki-mascot-bob,
   .tiki-scooter-glide,
   .tiki-plane-arc,
-  .tiki-pop-pulse {
+  .tiki-pop-pulse,
+  .tiki-3d-float,
+  .tiki-3d-float-slow {
     animation: none !important;
   }
 }
@@ -1795,7 +1911,7 @@
     font-family: var(--tiki-font-data, "JetBrains Mono", monospace);
   }
 
-  /* Inputs, selects & textareas adapt per motif's unique inputStyle without clipping */
+  /* Keep inputs, selects & textareas natural, clean, and white across all themes & menus (no bubble/tinted overrides) */
   :root[data-theme-motif] main input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([data-plain-input]),
   :root[data-theme-motif] main select:not([data-plain-input]),
   :root[data-theme-motif] main textarea,
@@ -1807,46 +1923,15 @@
     box-sizing: border-box;
     min-width: 0;
     max-width: 100%;
-    border-radius: min(var(--tiki-input-radius, 8px), 10px);
-    border-width: min(var(--tiki-input-border-w, 1px), 1.5px);
-    border-color: var(--tiki-accent-ink-border, #cbd5e1);
-    background-color: var(--tiki-input-bg, #ffffff);
-    transition: border-color 180ms ease, box-shadow 180ms ease, background-color 180ms ease;
+    transition: border-color 160ms ease, box-shadow 160ms ease, background-color 160ms ease;
   }
 
-  /* Spreadsheet & compact table inputs stay crisp so text never clips on rounded edges */
-  :root[data-theme-motif] main table input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([data-plain-input]),
-  :root[data-theme-motif] main table select:not([data-plain-input]),
-  :root[data-theme-motif] main table textarea {
-    border-radius: min(var(--tiki-input-radius, 6px), 6px) !important;
-  }
-
-  :root[data-theme-input="underline"] main input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([data-plain-input]),
-  :root[data-theme-input="underline"] main select:not([data-plain-input]),
-  :root[data-theme-input="underline"] main textarea,
-  :root[data-theme-input="underline"] form input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([data-plain-input]),
-  :root[data-theme-input="underline"] form select:not([data-plain-input]),
-  :root[data-theme-input="underline"] form textarea {
-    border-top-width: 0;
-    border-left-width: 0;
-    border-right-width: 0;
-    border-bottom-width: 1.5px;
-    border-bottom-color: rgba(28, 25, 23, 0.45);
-    background-color: rgba(255, 252, 246, 0.65);
-    border-radius: 0;
-  }
-
-  :root[data-theme-input="brutal"] main input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([data-plain-input]),
-  :root[data-theme-input="brutal"] main select:not([data-plain-input]),
-  :root[data-theme-input="brutal"] main textarea,
-  :root[data-theme-input="brutal"] form input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([data-plain-input]) {
-    box-shadow: 2px 2px 0 rgba(15, 23, 42, 0.14);
-  }
-
-  :root[data-theme-input="framed-double"] main input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([data-plain-input]),
-  :root[data-theme-input="framed-double"] main select:not([data-plain-input]),
-  :root[data-theme-input="framed-double"] main textarea {
-    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.7);
+  /* Clean natural white focus without colored bubble rings on borderless spreadsheet cells */
+  :root[data-theme-motif] main table input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([data-plain-input]):focus,
+  :root[data-theme-motif] main table select:not([data-plain-input]):focus,
+  :root[data-theme-motif] main table textarea:focus {
+    outline: none;
+    background-color: #ffffff;
   }
 
   :root[data-theme-motif] main input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([data-plain-input]):focus,
@@ -1856,16 +1941,7 @@
   :root[data-theme-motif] form select:not([data-plain-input]):focus,
   :root[data-theme-motif] form textarea:focus {
     outline: none;
-    border-color: var(--tiki-accent, #0040C0) !important;
     background-color: #ffffff;
-    box-shadow: 0 0 0 3px var(--tiki-accent-ring, rgba(0, 64, 192, 0.18));
-  }
-
-  :root[data-theme-input="brutal"] main input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([data-plain-input]):focus,
-  :root[data-theme-input="brutal"] main select:not([data-plain-input]):focus,
-  :root[data-theme-input="brutal"] main textarea:focus,
-  :root[data-theme-input="brutal"] form input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([data-plain-input]):focus {
-    box-shadow: 3px 3px 0 var(--tiki-accent, #991B1B);
   }
 
   /* Primary solid buttons harmonize to the active motif's unique accent & crisp non-oval geometry */
@@ -1895,48 +1971,11 @@
     background-color: var(--tiki-accent-hover, #002B7F);
   }
 
-  :root[data-theme-input="brutal"] header button.bg-\[\#0040C0\],
-  :root[data-theme-input="brutal"] main button.bg-\[\#0040C0\],
-  :root[data-theme-input="brutal"] form button.bg-\[\#0040C0\] {
-    border: 1.5px solid #0f172a;
-    box-shadow: 2px 2px 0 #0f172a;
-  }
-
-  :root[data-theme-input="brutal"] header button.bg-\[\#0040C0\]:hover,
-  :root[data-theme-input="brutal"] main button.bg-\[\#0040C0\]:hover,
-  :root[data-theme-input="brutal"] form button.bg-\[\#0040C0\]:hover {
-    transform: translate(-1px, -1px);
-    box-shadow: 3px 3px 0 #0f172a;
-  }
-
-  :root[data-theme-input="underline"] header button.bg-\[\#0040C0\],
-  :root[data-theme-input="underline"] main button.bg-\[\#0040C0\],
-  :root[data-theme-input="underline"] form button.bg-\[\#0040C0\] {
-    background-color: #1c1917;
-    letter-spacing: 0.04em;
-  }
-
-  :root[data-theme-input="underline"] header button.bg-\[\#0040C0\]:hover,
-  :root[data-theme-input="underline"] main button.bg-\[\#0040C0\]:hover,
-  :root[data-theme-input="underline"] form button.bg-\[\#0040C0\]:hover {
-    background-color: var(--tiki-accent, #7c2d12);
-  }
-
-  /* Workspace KPI & section cards adapt per motif with crisp non-oval corners */
+  /* Workspace KPI & section cards stay clean, crisp white with subtle neutral slate border across all themes */
   :root[data-theme-motif] main > div .bg-white.rounded-2xl:not([data-plain-card]),
   :root[data-theme-motif] main > div .bg-white.rounded-xl:not([data-plain-card]) {
-    background-color: var(--tiki-card-bg, #ffffff);
-    border-radius: min(var(--tiki-card-radius, 12px), 16px);
-    border-width: var(--tiki-card-border-w, 1px);
-    border-color: var(--tiki-accent-ink-border, #e2e8f0);
-    box-shadow: var(--tiki-card-shadow, 0 1px 3px rgba(15, 23, 42, 0.06));
-  }
-
-  :root[data-theme-shell="floating-glass"] main > div .bg-white.rounded-2xl:not([data-plain-card]),
-  :root[data-theme-shell="floating-glass"] main > div .bg-white.rounded-xl:not([data-plain-card]) {
-    backdrop-filter: blur(18px);
-    -webkit-backdrop-filter: blur(18px);
-    border-color: rgba(255, 255, 255, 0.8);
+    background-color: #ffffff;
+    border-color: #e2e8f0;
   }
 
   :root[data-theme-motif] input[type="checkbox"],

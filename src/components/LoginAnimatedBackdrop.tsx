@@ -366,10 +366,12 @@ export function LoginAnimatedBackdrop({ theme }: LoginAnimatedBackdropProps) {
               opacity="0.3"
             />
             {/* Ship silhouette */}
-            <g className="holiday-float" transform="translate(500, 442)">
-              <path d="M0 44 L22 44 L36 18 L112 18 L124 44 L156 44 L142 62 L18 62 Z" fill="#E0F2FE" opacity="0.25" />
-              <rect x="64" y="0" width="12" height="18" fill="#E0F2FE" opacity="0.28" />
-              <rect x="82" y="8" width="22" height="10" fill="#E0F2FE" opacity="0.24" />
+            <g transform="translate(500, 442)">
+              <g className="holiday-float">
+                <path d="M0 44 L22 44 L36 18 L112 18 L124 44 L156 44 L142 62 L18 62 Z" fill="#E0F2FE" opacity="0.25" />
+                <rect x="64" y="0" width="12" height="18" fill="#E0F2FE" opacity="0.28" />
+                <rect x="82" y="8" width="22" height="10" fill="#E0F2FE" opacity="0.24" />
+              </g>
             </g>
           </g>
         )}

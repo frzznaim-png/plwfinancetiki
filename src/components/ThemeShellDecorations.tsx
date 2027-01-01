@@ -28,12 +28,7 @@ export function ThemeAmbientBackdrop({
   const isHoliday = theme.isHoliday !== false;
   const art = resolveThemeArtDirection(theme, route);
 
-  const soaringAsset =
-    art.archetype === 'maritime-horizon'
-      ? '/assets/mascot/mas_tiki_23.png'
-      : art.archetype === 'floral-tribute' || art.archetype === 'archway-zen'
-        ? null
-        : '/assets/mascot/mas_tiki_20.png';
+  const soaringAsset = null;
 
   return (
     <div
@@ -87,16 +82,7 @@ export function ThemeAmbientBackdrop({
             <rect width="100%" height="100%" fill={`url(#tiki-route-grid-${route}-${art.archetype})`} />
           </svg>
 
-          {soaringAsset && (
-            <div className="tiki-ad-fly absolute top-20 left-0 opacity-40">
-              <img
-                src={soaringAsset}
-                alt=""
-                referrerPolicy="no-referrer"
-                className="h-14 w-auto object-contain drop-shadow-md"
-              />
-            </div>
-          )}
+          {soaringAsset}
         </>
       )}
 
@@ -142,10 +128,7 @@ export function ThemeBottomShowcase({
       return (
         <div className="relative z-10 px-5 py-3.5 border-y border-white/15 bg-black/15 flex flex-col sm:flex-row items-center justify-between gap-3">
           <div className="text-center sm:text-left space-y-0.5 max-w-2xl">
-            <p className="text-[10.5px] font-bold uppercase tracking-[0.2em] text-rose-200/90">
-              {art.surfaceFlavor}
-            </p>
-            <p className={`text-xs sm:text-[13px] font-medium text-white/95 italic ${titleFontClass}`}>
+            <p className={`text-xs sm:text-[13px] font-medium text-white/95 ${titleFontClass}`}>
               {theme.motif === 'hariibu'
                 ? '“Terima kasih untuk setiap doa hangat yang menyertai langkah kami setiap hari.”'
                 : `“${theme.subtitle}”`}
@@ -206,9 +189,9 @@ export function ThemeBottomShowcase({
 
     if (art.footerStyle === 'editorial') {
       return (
-        <div className="relative z-10 px-5 py-3 border-y border-white/15 bg-black/15 flex flex-wrap items-center justify-between gap-3 text-[11px] text-white/85">
-          <span className="font-mono uppercase tracking-[0.14em]">
-            {art.archetypeLabel} · {art.mascotAnchorLabel}
+        <div className="relative z-10 px-5 py-3 border-y border-white/15 bg-black/15 flex flex-wrap items-center justify-between gap-3 text-[11px] text-white/90">
+          <span className="font-semibold tracking-wide">
+            {theme.badgeText}
           </span>
           <span className="font-medium text-white/95">{theme.subtitle}</span>
         </div>
@@ -300,7 +283,6 @@ export function ThemeBottomShowcase({
               <p className={`text-[11px] font-medium ${theme.subtitleClass}`}>
                 <MarqueeText>
                   TIKI Lebih Mudah Kirim Paket · {theme.badgeText}
-                  {trendBrief?.aestheticName ? ` · ${trendBrief.aestheticName}` : ''}
                 </MarqueeText>
               </p>
             </div>

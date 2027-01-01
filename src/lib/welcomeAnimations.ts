@@ -269,7 +269,10 @@ const MOTIF_GALA_PALETTES: Record<
   { a: string; b: string; c: string; metal: string; bright: string; sec: string }
 > = {
   newyear: { a: '#040814', b: '#0B1739', c: '#160E2E', metal: '#D4A843', bright: '#FFF2B2', sec: '#60A5FA' },
-  lebaran: { a: '#031914', b: '#063C2E', c: '#08261E', metal: '#D9AE4E', bright: '#FEF0B8', sec: '#34D399' },
+  lebaran: { a: '#02241B', b: '#065F46', c: '#064E3B', metal: '#EAB308', bright: '#FEF9C3', sec: '#4ADE80' },
+  ramadhan_awal: { a: '#092B2C', b: '#0F766E', c: '#78350F', metal: '#FBBF24', bright: '#FEF3C7', sec: '#5EEAD4' },
+  ramadhan_mid: { a: '#041A1C', b: '#0B4F4A', c: '#1E1B4B', metal: '#E0A83E', bright: '#FDE9A8', sec: '#2DD4BF' },
+  nuzulul_quran: { a: '#060F24', b: '#1E3A8A', c: '#312E81', metal: '#FDE047', bright: '#FEFCE8', sec: '#93C5FD' },
   ramadhan: { a: '#041A1C', b: '#0B373A', c: '#0A1C33', metal: '#E0A83E', bright: '#FDE9A8', sec: '#2DD4BF' },
   iduladha: { a: '#062120', b: '#0B4944', c: '#0E1A26', metal: '#D8AD4A', bright: '#FEF3C7', sec: '#5EEAD4' },
   islami: { a: '#041F1B', b: '#074C38', c: '#0A2926', metal: '#D9AE4E', bright: '#FFF0BA', sec: '#6EE7B7' },
@@ -317,7 +320,9 @@ export function resolveWelcomePalette(
   stock: WelcomeStockConfig,
   year: number
 ): WelcomePalette {
+  const idKey = (theme.id || '').toLowerCase();
   const base =
+    MOTIF_GALA_PALETTES[idKey] ||
     MOTIF_GALA_PALETTES[theme.motif] ||
     MONTHLY_GALA_PALETTES[theme.motif] ||
     MONTHLY_GALA_PALETTES.may_express;

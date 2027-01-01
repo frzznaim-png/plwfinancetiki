@@ -344,7 +344,7 @@ export function ThemePreviewPanel({ onToast }: ThemePreviewPanelProps) {
                     {item.isMother && <Heart className="w-3.5 h-3.5 text-rose-600" />}
                     <span>{item.label}</span>
                     <span className={`text-[10px] ${isSelected ? 'text-blue-100' : 'text-slate-500'}`}>
-                      · {concept.conceptName} ({navLabel})
+                      · ({navLabel})
                     </span>
                   </button>
                 );
@@ -358,22 +358,10 @@ export function ThemePreviewPanel({ onToast }: ThemePreviewPanelProps) {
             {artDirection && (
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-600 px-1">
                 <span>
-                  Konsep Unik: <strong className="text-slate-900">{artDirection.conceptName}</strong>
-                </span>
-                <span aria-hidden="true" className="text-slate-300">·</span>
-                <span>
                   Navigasi:{' '}
                   <strong className="text-slate-900">
                     {artDirection.navPosition === 'top' ? 'Atas' : 'Kiri'}
                   </strong>
-                </span>
-                <span aria-hidden="true" className="text-slate-300">·</span>
-                <span>
-                  Posisi Maskot: <strong className="text-slate-900">{artDirection.mascotAnchorLabel}</strong>
-                </span>
-                <span aria-hidden="true" className="text-slate-300">·</span>
-                <span>
-                  Nuansa Gerak: <strong className="text-slate-900 capitalize">{artDirection.motionMood}</strong>
                 </span>
               </div>
             )}

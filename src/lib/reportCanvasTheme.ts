@@ -78,7 +78,7 @@ function getCanvasHolidayFont(theme: HolidayTheme): string {
     case 'hutri':
     case 'sumpahpemuda':
     case 'pahlawan':
-      return '"Righteous", "Plus Jakarta Sans", sans-serif';
+      return SANS_DEFAULT;
     case 'imlek':
     case 'paskah':
       return '"Fredoka", "Plus Jakarta Sans", sans-serif';
@@ -766,27 +766,18 @@ export function drawThemedReportHeader({
   ctx.font = `600 ${Math.max(16, Math.round(20 * scale))}px ${REPORT_SANS}`;
   ctx.fillText(DEFAULT_BRANCH, padX, Math.round(162 * scale));
 
-  // Small crisp theme chip below branch name (subtle & refined)
+  // Clean unboxed theme label below branch name
   const chipLabel = palette.isHoliday
     ? `✦ ${palette.theme.sidebarChip}`
     : palette.theme.badgeText;
-  ctx.font = `700 ${Math.max(12, Math.round(13.5 * scale))}px ${REPORT_SANS}`;
-  const chipTextW = ctx.measureText(chipLabel).width;
-  const chipW = chipTextW + 24;
-  const chipH = Math.round(26 * scale);
-  const chipY = Math.round(194 * scale);
-  if (chipY + chipH < headerH - 4) {
+  ctx.font = `700 ${Math.max(12, Math.round(14 * scale))}px ${REPORT_SANS}`;
+  const chipY = Math.round(196 * scale);
+  if (chipY + Math.round(20 * scale) < headerH - 4) {
     ctx.save();
-    drawRoundedPath(ctx, padX, chipY, chipW, chipH, chipH / 2);
-    ctx.fillStyle = palette.badgeBg;
-    ctx.fill();
-    ctx.strokeStyle = palette.badgeBorder;
-    ctx.lineWidth = 1.4;
-    ctx.stroke();
-    ctx.fillStyle = palette.badgeText;
+    ctx.fillStyle = palette.accent;
     ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(chipLabel, padX + 12, chipY + chipH / 2 + 0.5);
+    ctx.textBaseline = 'top';
+    ctx.fillText(chipLabel, padX, chipY);
     ctx.restore();
   }
 
@@ -805,14 +796,6 @@ export function drawThemedReportHeader({
     if (mX > padX + 390 && mX + mW < pageW - padX) {
       ctx.save();
       ctx.globalAlpha = 0.94;
-      if (archetype === 'editorial-poster') {
-        drawRoundedPath(ctx, mX - 8, mY - 6, mW + 16, mH + 10, 12);
-        ctx.fillStyle = '#FFFFFF';
-        ctx.fill();
-        ctx.strokeStyle = palette.borderTint;
-        ctx.lineWidth = 1.6;
-        ctx.stroke();
-      }
       ctx.drawImage(mascotImg, mX, mY, mW, mH);
       ctx.restore();
     }

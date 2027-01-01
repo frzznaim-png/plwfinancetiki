@@ -430,7 +430,7 @@ export const CALENDAR_HOLIDAY_SPECS: Record<string, HolidaySpec> = {
       'bg-gradient-to-r from-[#881337] via-[#BE185D] to-[#6B1330]',
       'bg-gradient-to-r from-[#6B1330] via-[#C2416E] to-[#4C0519]',
     ],
-    fontVariants: ['script', 'playfair-italic', 'script', 'playfair-italic'],
+    fontVariants: ['playfair', 'playfair', 'playfair', 'playfair'],
   },
 
   // 20 Februari – Hari Pekerja Nasional (biru korporat, abu-abu, kuning hangat)
@@ -538,7 +538,7 @@ export const CALENDAR_HOLIDAY_SPECS: Record<string, HolidaySpec> = {
       'bg-gradient-to-r from-[#4A2511] via-[#B45309] to-[#5C2D16]',
       'bg-gradient-to-r from-[#3E1E10] via-[#92400E] to-[#78350F]',
     ],
-    fontVariants: ['playfair-italic', 'serif', 'playfair', 'script'],
+    fontVariants: ['playfair', 'serif', 'playfair', 'playfair'],
   },
 
   // 1 Mei – Hari Buruh (May Day) (merah, kuning, abu-abu gelap, tegas bersemangat)
@@ -646,7 +646,7 @@ export const CALENDAR_HOLIDAY_SPECS: Record<string, HolidaySpec> = {
       'bg-gradient-to-r from-[#3E2723] via-[#15803D] to-[#2C1A0E]',
       'bg-gradient-to-r from-[#1A3C2F] via-[#5C3A21] to-[#182B22]',
     ],
-    fontVariants: ['serif', 'playfair', 'serif', 'playfair-italic'],
+    fontVariants: ['serif', 'playfair', 'serif', 'playfair'],
   },
 
   // 20 Mei – Hari Kebangkitan Nasional (merah putih patriotik modern geometris)
@@ -754,7 +754,7 @@ export const CALENDAR_HOLIDAY_SPECS: Record<string, HolidaySpec> = {
       'bg-gradient-to-r from-[#4C1D95] via-[#0E7490] to-[#312E81]',
       'bg-gradient-to-r from-[#5B21B6] via-[#4338CA] to-[#0C4A6E]',
     ],
-    fontVariants: ['playfair', 'serif', 'playfair-italic', 'fredoka'],
+    fontVariants: ['playfair', 'serif', 'playfair', 'fredoka'],
   },
 
   // 1 Juni – Hari Lahir Pancasila (merah, putih, emas, berwibawa nasionalis)
@@ -916,7 +916,7 @@ export const CALENDAR_HOLIDAY_SPECS: Record<string, HolidaySpec> = {
       'bg-gradient-to-r from-[#075985] via-[#9D174D] to-[#DB2777]',
       'bg-gradient-to-r from-[#831843] via-[#0284C7] to-[#4C0519]',
     ],
-    fontVariants: ['playfair-italic', 'fredoka', 'playfair', 'script'],
+    fontVariants: ['playfair', 'fredoka', 'playfair', 'playfair'],
   },
 
   // 29 Juni – Hari Keluarga Berencana (biru cerah, hijau, kuning harmonis)
@@ -1348,7 +1348,7 @@ export const CALENDAR_HOLIDAY_SPECS: Record<string, HolidaySpec> = {
       'bg-gradient-to-r from-[#3E2723] via-[#78350F] to-[#1E1B4B]',
       'bg-gradient-to-r from-[#29170D] via-[#1E3A8A] to-[#92400E]',
     ],
-    fontVariants: ['playfair', 'cinzel', 'playfair-italic', 'serif'],
+    fontVariants: ['playfair', 'cinzel', 'playfair', 'serif'],
   },
 
   // 5 Oktober – Hari TNI (hijau militer, cokelat loreng modern, abu baja)
@@ -1510,7 +1510,7 @@ export const CALENDAR_HOLIDAY_SPECS: Record<string, HolidaySpec> = {
       'bg-gradient-to-r from-[#1E3A2F] via-[#4A3B14] to-[#1E3A5F]',
       'bg-gradient-to-r from-[#172554] via-[#264E3D] to-[#1E3A2F]',
     ],
-    fontVariants: ['serif', 'playfair-italic', 'fredoka', 'playfair'],
+    fontVariants: ['serif', 'playfair', 'fredoka', 'playfair'],
   },
 
   // 2. RELIGIOUS HOLIDAYS (Moveable / Hijri / Christian / Hindu)
@@ -1620,7 +1620,7 @@ export const CALENDAR_HOLIDAY_SPECS: Record<string, HolidaySpec> = {
       'bg-gradient-to-r from-[#344E41] via-[#4A6B57] to-[#2A4034]',
       'bg-gradient-to-r from-[#2D4739] via-[#588157] to-[#5C5340]',
     ],
-    fontVariants: ['playfair', 'playfair-italic', 'serif', 'playfair'],
+    fontVariants: ['playfair', 'playfair', 'serif', 'playfair'],
   },
 
   // Isra Mikraj – langit malam biru dongker, ungu tua, emas
@@ -1674,7 +1674,7 @@ export const CALENDAR_HOLIDAY_SPECS: Record<string, HolidaySpec> = {
       'bg-gradient-to-r from-[#1E1B4B] via-[#581C87] to-[#0C1436]',
       'bg-gradient-to-r from-[#2E1065] via-[#312E81] to-[#0F172A]',
     ],
-    fontVariants: ['playfair', 'cinzel', 'playfair-italic', 'cinzel'],
+    fontVariants: ['playfair', 'cinzel', 'playfair', 'cinzel'],
   },
 
   // Bulan Ramadan & Nuzulul Qur'an (FULL 1 BULAN) – hangat Timur Tengah biru tua, terakota, emas
@@ -1728,7 +1728,7 @@ export const CALENDAR_HOLIDAY_SPECS: Record<string, HolidaySpec> = {
       'bg-gradient-to-r from-[#0F2442] via-[#9A3412] to-[#1E3A5F]',
       'bg-gradient-to-r from-[#451A03] via-[#1E3A5F] to-[#B45309]',
     ],
-    fontVariants: ['playfair', 'cinzel', 'playfair', 'playfair-italic'],
+    fontVariants: ['playfair', 'cinzel', 'playfair', 'playfair'],
     riddle: {
       question: 'Cahayaku selalu bergantung di malam Ramadan untuk menerangi jalan menuju sahur dan berbuka. Benda apakah aku?',
       answer: 'Lentera fanous! Simbol hangat dan penuh harapan sepanjang bulan suci Ramadan.',
@@ -1787,7 +1787,7 @@ export const CALENDAR_HOLIDAY_SPECS: Record<string, HolidaySpec> = {
       'bg-gradient-to-r from-[#065F46] via-[#047857] to-[#78350F]',
       'bg-gradient-to-r from-[#047857] via-[#0D9488] to-[#022C22]',
     ],
-    fontVariants: ['playfair', 'cinzel', 'playfair-italic', 'playfair'],
+    fontVariants: ['playfair', 'cinzel', 'playfair', 'playfair'],
   },
 
   // Hari Raya Iduladha – cokelat pasir, krem, hijau tua, siluet Ka'bah & gurun tenang
@@ -1895,7 +1895,7 @@ export const CALENDAR_HOLIDAY_SPECS: Record<string, HolidaySpec> = {
       'bg-gradient-to-r from-[#15803D] via-[#166534] to-[#991B1B]',
       'bg-gradient-to-r from-[#14532D] via-[#7F1D1D] to-[#052E16]',
     ],
-    fontVariants: ['playfair-italic', 'cinzel', 'playfair', 'script'],
+    fontVariants: ['playfair', 'cinzel', 'playfair', 'playfair'],
   },
 
   // Wafat Yesus Kristus (Jumat Agung) – reflektif tenang ungu tua, abu gelap, putih
@@ -1949,7 +1949,7 @@ export const CALENDAR_HOLIDAY_SPECS: Record<string, HolidaySpec> = {
       'bg-gradient-to-r from-[#1F1B2E] via-[#27272A] to-[#4C1D95]',
       'bg-gradient-to-r from-[#18181B] via-[#3B0764] to-[#111827]',
     ],
-    fontVariants: ['playfair-italic', 'serif', 'cinzel', 'playfair'],
+    fontVariants: ['playfair', 'serif', 'cinzel', 'playfair'],
   },
 
   // Hari Raya Paskah – cerah sukacita putih, kuning cerah, pastel lembut
@@ -2003,7 +2003,7 @@ export const CALENDAR_HOLIDAY_SPECS: Record<string, HolidaySpec> = {
       'bg-gradient-to-r from-[#4C1D95] via-[#8B5CF6] to-[#CA8A04]',
       'bg-gradient-to-r from-[#312E81] via-[#7C3AED] to-[#0284C7]',
     ],
-    fontVariants: ['fredoka', 'playfair', 'fredoka', 'script'],
+    fontVariants: ['fredoka', 'playfair', 'fredoka', 'playfair'],
   },
 
   // Kenaikan Yesus Kristus – biru langit cerah, putih awan, emas lembut
@@ -2057,7 +2057,7 @@ export const CALENDAR_HOLIDAY_SPECS: Record<string, HolidaySpec> = {
       'bg-gradient-to-r from-[#0284C7] via-[#0C4A6E] to-[#0369A1]',
       'bg-gradient-to-r from-[#0C4A6E] via-[#38BDF8] to-[#1D4ED8]',
     ],
-    fontVariants: ['playfair', 'cinzel', 'playfair-italic', 'playfair'],
+    fontVariants: ['playfair', 'cinzel', 'playfair', 'playfair'],
   },
 
   // Hari Suci Nyepi – sangat minimalis hening dark mode hitam, abu gelap, aksen emas tipis
@@ -2111,7 +2111,7 @@ export const CALENDAR_HOLIDAY_SPECS: Record<string, HolidaySpec> = {
       'bg-gradient-to-r from-[#09090B] via-[#27272A] to-[#050507]',
       'bg-gradient-to-r from-[#111116] via-[#09090B] to-[#1C1917]',
     ],
-    fontVariants: ['cinzel', 'playfair', 'cinzel', 'playfair-italic'],
+    fontVariants: ['cinzel', 'playfair', 'cinzel', 'playfair'],
   },
 
   // 1 September – HUT TIKI Nasional (berdiri 1 September 1970)

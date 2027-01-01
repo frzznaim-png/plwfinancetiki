@@ -1416,7 +1416,13 @@ export function getThemeScheduleForYear(year: number): YearlyThemeSchedule {
   const nyepiTuple = NYEPI_DATES[year];
   const waisakTuple = WAISAK_DATES[year];
 
-  const muharramDays = findDatesForHijri(year, 1, 1, 2);
+  const muharramCoreDays = findDatesForHijri(year, 1, 1, 1);
+  const muharramDays = muharramCoreDays.length > 0
+    ? (() => {
+        const [my, mm, md] = muharramCoreDays[0].split('-').map(Number);
+        return buildRangeAround([my, mm, md], 1, 1, year);
+      })()
+    : findDatesForHijri(year, 1, 1, 2);
   const maulidDays = findDatesForHijri(year, 3, 11, 13);
   const israDays = findDatesForHijri(year, 7, 26, 28);
   const ramadhanAllDays = findDatesForHijri(year, 9, 1, 30);
@@ -1525,8 +1531,8 @@ export function getThemeScheduleForYear(year: number): YearlyThemeSchedule {
       priority: 1,
       category: 'keagamaan',
       calendarBasis: 'Paskah',
-      ruleLabel: 'Paskah − 2 hari',
-      windowDays: buildRangeAround(jumatAgungTuple, 0, 0, year),
+      ruleLabel: 'H-1 s.d. H+1 (Paskah − 2)',
+      windowDays: buildRangeAround(jumatAgungTuple, 1, 1, year),
       peakDateISO: formatYmdIso(...jumatAgungTuple),
       isEstimated: paskahEstimated,
       accentColor: '#475569',
@@ -1551,8 +1557,8 @@ export function getThemeScheduleForYear(year: number): YearlyThemeSchedule {
       priority: 1,
       category: 'keagamaan',
       calendarBasis: 'Paskah',
-      ruleLabel: 'Paskah + 39 hari',
-      windowDays: buildRangeAround(kenaikanTuple, 0, 0, year),
+      ruleLabel: 'H-1 s.d. H+1 (Paskah + 39)',
+      windowDays: buildRangeAround(kenaikanTuple, 1, 1, year),
       peakDateISO: formatYmdIso(...kenaikanTuple),
       isEstimated: paskahEstimated,
       accentColor: '#0284C7',
@@ -1576,9 +1582,9 @@ export function getThemeScheduleForYear(year: number): YearlyThemeSchedule {
       priority: 1,
       category: 'keagamaan',
       calendarBasis: 'Hijriyah',
-      ruleLabel: '1–2 Muharram',
+      ruleLabel: 'H-1 s.d. H+1 (1 Muharram)',
       windowDays: muharramDays,
-      peakDateISO: muharramDays[0] || null,
+      peakDateISO: muharramCoreDays[0] || muharramDays[0] || null,
       isEstimated: true,
       accentColor: '#0F766E',
     }),
@@ -2210,18 +2216,18 @@ function evaluateHolidayTheme(dateInput: Date): HolidayTheme {
     return fromSpec('nyepi') ?? getMonthlyTheme(dateInput);
   }
 
-  // 7. Wafat Yesus Kristus (Jumat Agung = Paskah - 2)
-  if (isWithin(jumatAgung, now, 0, 0)) {
+  // 7. Wafat Yesus Kristus (Jumat Agung = Paskah - 2, H-1 s.d. H+1)
+  if (isWithin(jumatAgung, now, 1, 1)) {
     return fromSpec('jumatagung') ?? getMonthlyTheme(dateInput);
   }
 
-  // 8. Hari Raya Paskah
+  // 8. Hari Raya Paskah (H-1 s.d. H+1)
   if (isWithin(paskah, now, 1, 1)) {
     return fromSpec('paskah') ?? getMonthlyTheme(dateInput);
   }
 
-  // 9. Kenaikan Yesus Kristus (Paskah + 39)
-  if (isWithin(kenaikanYesus, now, 0, 0)) {
+  // 9. Kenaikan Yesus Kristus (Paskah + 39, H-1 s.d. H+1)
+  if (isWithin(kenaikanYesus, now, 1, 1)) {
     return fromSpec('kenaikan') ?? getMonthlyTheme(dateInput);
   }
 
@@ -2282,8 +2288,9 @@ function evaluateHolidayTheme(dateInput: Date): HolidayTheme {
     };
   }
 
-  // 11. Hari Besar Islam lainnya (Tahun Baru Islam, Maulid, Isra Mikraj)
-  if (hijri?.month === 1 && hijri.day <= 2) {
+  // 11. Hari Besar Islam lainnya (Tahun Baru Islam H-1 s.d. H+1, Maulid, Isra Mikraj)
+  const tomorrowHijri = getHijriParts(new Date(year, month - 1, day + 1));
+  if ((hijri?.month === 1 && hijri.day <= 2) || (tomorrowHijri?.month === 1 && tomorrowHijri.day === 1)) {
     return fromSpec('muharram') ?? getMonthlyTheme(dateInput);
   }
   if (hijri?.month === 3 && hijri.day >= 11 && hijri.day <= 13) {
@@ -2579,18 +2586,113 @@ function evaluateHolidayTheme(dateInput: Date): HolidayTheme {
     };
   }
 
-  // --- PRIORITY 3: Full 1-Month Ramadhan (incl. Nuzulul Qur'an on 17 Ramadhan) ---
+  // --- PRIORITY 3: Full 1-Month Ramadhan split into Awal Ramadhan, Selama Ramadhan, and Nuzulul Qur'an ---
   if (hijri?.month === 9 && hijri.day >= 1 && hijri.day <= 30) {
+    const isAwal = hijri.day <= 3;
     const isNuzul = hijri.day === 17;
-    return (
-      fromSpec('ramadhan', {
-        titleOverride: isNuzul
-          ? "Memperingati Nuzulul Qur'an — Ramadhan Kareem"
+    const base = fromSpec('ramadhan', {
+      titleOverride: isNuzul
+        ? "Memperingati Nuzulul Qur'an — Cahaya Petunjuk"
+        : isAwal
+          ? 'Selamat Menunaikan Ibadah Puasa — Awal Ramadhan'
           : `Marhaban ya Ramadhan (${hijri.day} Ramadhan)`,
-        badgeOverride: isNuzul ? "17 Ramadhan · Nuzulul Qur'an" : `Ramadhan Hari ke-${hijri.day}`,
-        chipOverride: isNuzul ? "Nuzulul Qur'an" : `Ramadhan`,
-      }) ?? getMonthlyTheme(dateInput)
-    );
+      badgeOverride: isNuzul
+        ? "17 Ramadhan · Nuzulul Qur'an"
+        : isAwal
+          ? `Awal Ramadhan · Hari ke-${hijri.day}`
+          : `Ramadhan Hari ke-${hijri.day}`,
+      chipOverride: isNuzul ? "Nuzulul Qur'an" : isAwal ? 'Awal Ramadhan' : 'Ramadhan',
+    });
+
+    if (!base) return getMonthlyTheme(dateInput);
+
+    if (isNuzul) {
+      return {
+        ...base,
+        id: 'nuzulul_quran',
+        editionTag: `Nuzulul Qur'an ${year}`,
+        subtitle: "Malam turunnya Al-Qur'an sebagai cahaya petunjuk, keberkahan, dan kedamaian bagi seluruh alam.",
+        sidebarBgClass: 'bg-gradient-to-b from-[#0A1931] via-[#1E3A8A] to-[#312E81]',
+        sidebarFooterClass: 'border-amber-200/25 bg-[#071124]/85',
+        sidebarActiveClass: 'bg-gradient-to-r from-amber-400 via-yellow-400 to-amber-500 text-slate-950 font-bold',
+        sidebarActiveIconClass: 'text-slate-950',
+        bannerBgClass: 'bg-gradient-to-r from-[#0A1931] via-[#1E3A8A] to-[#312E81]',
+        bannerBorderClass: 'border-amber-300/50',
+        accentGradientStyle: 'linear-gradient(90deg, #FDE047, #F59E0B, #60A5FA)',
+        palette: {
+          primary: '#FDE047',
+          secondary: '#93C5FD',
+          tertiary: '#F59E0B',
+          light: '#FEFCE8',
+          accent: '#1E3A8A',
+        },
+        routeCopy: buildGenericRouteCopy(
+          "Memperingati Nuzulul Qur'an",
+          "17 Ramadhan · Nuzulul Qur'an",
+          [
+            'bg-gradient-to-r from-[#0A1931] via-[#1E3A8A] to-[#312E81]',
+            'bg-gradient-to-r from-[#0B1D3A] via-[#1D4ED8] to-[#1E1B4B]',
+            'bg-gradient-to-r from-[#1E1B4B] via-[#1E3A8A] to-[#0A1931]',
+            'bg-gradient-to-r from-[#0A1931] via-[#312E81] to-[#1E40AF]',
+            'bg-gradient-to-r from-[#0F172A] via-[#1E3A8A] to-[#3730A3]',
+            'bg-gradient-to-r from-[#1E3A8A] via-[#0A1931] to-[#312E81]',
+            'bg-gradient-to-r from-[#0C1D42] via-[#1E40AF] to-[#1E1B4B]',
+          ],
+          'border-amber-300/50',
+          "Memaknai malam turunnya Al-Qur'an dengan ketenangan, keikhlasan, dan integritas."
+        ),
+      };
+    }
+
+    if (isAwal) {
+      return {
+        ...base,
+        id: 'ramadhan_awal',
+        editionTag: `Awal Ramadhan ${year}`,
+        subtitle: 'Menyambut fajar bulan suci dengan hati bersih, niat tulus, dan semangat berbagi.',
+        sidebarBgClass: 'bg-gradient-to-b from-[#0F3D3E] via-[#115E59] to-[#78350F]',
+        sidebarFooterClass: 'border-amber-200/25 bg-[#092829]/85',
+        sidebarActiveClass: 'bg-gradient-to-r from-amber-300 via-amber-400 to-orange-400 text-slate-950 font-bold',
+        sidebarActiveIconClass: 'text-slate-950',
+        bannerBgClass: 'bg-gradient-to-r from-[#0F3D3E] via-[#115E59] to-[#92400E]',
+        bannerBorderClass: 'border-amber-200/45',
+        accentGradientStyle: 'linear-gradient(90deg, #FCD34D, #F59E0B, #2DD4BF)',
+        palette: {
+          primary: '#FCD34D',
+          secondary: '#5EEAD4',
+          tertiary: '#FB923C',
+          light: '#FFFBEB',
+          accent: '#0F766E',
+        },
+        routeCopy: buildGenericRouteCopy(
+          'Selamat Datang Ramadhan Kareem',
+          `Awal Ramadhan · Hari ke-${hijri.day}`,
+          [
+            'bg-gradient-to-r from-[#0F3D3E] via-[#115E59] to-[#92400E]',
+            'bg-gradient-to-r from-[#134E4A] via-[#0F766E] to-[#78350F]',
+            'bg-gradient-to-r from-[#0F3D3E] via-[#0D9488] to-[#92400E]',
+            'bg-gradient-to-r from-[#78350F] via-[#0F766E] to-[#0F3D3E]',
+            'bg-gradient-to-r from-[#0D3B3E] via-[#115E59] to-[#B45309]',
+            'bg-gradient-to-r from-[#115E59] via-[#0F3D3E] to-[#78350F]',
+            'bg-gradient-to-r from-[#0F3D3E] via-[#0F766E] to-[#9A3412]',
+          ],
+          'border-amber-200/45',
+          'Menyambut bulan penuh ampunan dan berkah dari Kota Palu.'
+        ),
+      };
+    }
+
+    return {
+      ...base,
+      id: 'ramadhan_mid',
+      editionTag: `Ramadhan ${year}`,
+      sidebarBgClass: 'bg-gradient-to-b from-[#062C30] via-[#0B4F4A] to-[#1E1B4B]',
+      sidebarFooterClass: 'border-amber-200/20 bg-[#041D20]/85',
+      sidebarActiveClass: 'bg-gradient-to-r from-amber-400 to-emerald-400 text-slate-950 font-bold',
+      sidebarActiveIconClass: 'text-slate-950',
+      bannerBgClass: 'bg-gradient-to-r from-[#062C30] via-[#0B4F4A] to-[#1E1B4B]',
+      bannerBorderClass: 'border-emerald-300/40',
+    };
   }
 
   return getMonthlyTheme(dateInput);

@@ -314,15 +314,7 @@ export function LoginView() {
             ? 'rounded-2xl bg-white/75 backdrop-blur-2xl border border-white/80 shadow-2xl'
             : 'rounded-2xl bg-white/92 backdrop-blur-md border border-slate-200/80 shadow-xl';
 
-  const heroBadgeShape = isZineHero
-    ? 'rounded-[2px] border-2 font-mono uppercase shadow-[2px_2px_0_rgba(0,0,0,0.35)]'
-    : isKineticHero
-      ? 'rounded-none -skew-x-6 uppercase tracking-widest'
-      : isEditorialHero
-        ? 'rounded-none border-b-2 uppercase tracking-[0.16em]'
-        : isCenteredHero
-          ? 'rounded-full px-4 tracking-[0.16em] uppercase'
-          : 'rounded-full';
+  const heroBadgeShape = 'tracking-[0.06em]';
 
   const tabButtonShape = isZineHero
     ? 'rounded-[2px]'
@@ -393,9 +385,7 @@ export function LoginView() {
               />
             ) : (
               <span
-                className={`inline-flex items-center gap-1.5 px-3 py-1 text-[11px] font-bold tracking-wide shadow-sm ${heroBadgeShape} ${
-                  isHoliday ? 'tiki-pop-pulse' : ''
-                } ${holidayTheme.badgeClass}`}
+                className={`inline-flex items-center gap-1.5 text-xs font-bold text-amber-100 drop-shadow-[0_1px_2px_rgba(0,0,0,0.45)] ${heroBadgeShape} ${titleFontClass}`}
               >
                 {holidayTheme.badgeText}
               </span>
@@ -413,13 +403,20 @@ export function LoginView() {
             )}
             {isCenteredHero ? (
               <div className="flex flex-col items-center space-y-4 mb-6">
-                <div className="relative flex items-center justify-center w-28 h-28 rounded-full border border-white/25 bg-white/10 backdrop-blur-xs">
+                <div className="relative flex items-center justify-center">
+                  <div
+                    className="pointer-events-none absolute -inset-4 blur-2xl opacity-35"
+                    style={{
+                      background: `radial-gradient(circle, ${holidayTheme.palette.primary} 0%, transparent 70%)`,
+                    }}
+                    aria-hidden="true"
+                  />
                   <TikiMascotSvg
                     route="dashboard"
                     theme={holidayTheme}
                     slot="login"
                     size="lg"
-                    className={`${art.mascotAnimClass} scale-110 drop-shadow-[0_12px_20px_rgba(0,0,0,0.45)]`}
+                    className={`relative ${art.mascotAnimClass} scale-115 drop-shadow-[0_12px_20px_rgba(0,0,0,0.45)]`}
                   />
                 </div>
                 <p className={`text-xs font-semibold tracking-[0.22em] uppercase ${holidayTheme.titleClass}`}>

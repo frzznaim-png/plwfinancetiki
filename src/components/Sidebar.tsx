@@ -117,10 +117,9 @@ function LightSidebarBadge({
   if (variant === 'editorial') {
     return (
       <p
-        className="mt-2 inline-block text-[10.5px] font-semibold tracking-[0.14em] uppercase border-b pb-0.5"
+        className="mt-2 text-[10.5px] font-bold tracking-[0.06em]"
         style={{
           color: 'var(--tiki-accent)',
-          borderColor: 'var(--tiki-accent)',
           fontFamily: 'var(--tiki-font-data)',
         }}
       >
@@ -132,7 +131,7 @@ function LightSidebarBadge({
   if (variant === 'zine') {
     return (
       <span
-        className="inline-flex items-center px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider bg-slate-900 text-amber-200 border border-slate-900"
+        className="inline-flex items-center text-[10.5px] font-bold tracking-wide text-slate-800"
         style={{ fontFamily: 'var(--tiki-font-data)' }}
       >
         {label}
@@ -142,7 +141,7 @@ function LightSidebarBadge({
 
   return (
     <p
-      className="mt-1.5 text-[11px] font-semibold italic tracking-wide"
+      className="mt-1.5 text-[11px] font-bold tracking-wide"
       style={{ color: 'var(--tiki-accent)', fontFamily: 'var(--tiki-font-display)' }}
     >
       {label}
@@ -445,27 +444,13 @@ export function TopThemeNavBar({
               onClick={() => onNavigate(canAccessRoute('dashboard') ? 'dashboard' : 'daily')}
               className="flex items-center gap-3 cursor-pointer shrink-0"
             >
-              {chrome === 'command-strip' || chrome === 'velvet-marquee' || chrome === 'obsidian-cockpit' ? (
-                <div className="h-9 w-9 rounded-full bg-white/12 border border-white/20 flex items-center justify-center overflow-visible">
-                  <TikiMascotSvg
-                    route={activeRoute}
-                    theme={holidayTheme}
-                    slot="footer"
-                    size="xs"
-                    className={art?.mascotAnimClass || 'tiki-mascot-bob'}
-                  />
-                </div>
-              ) : (
-                <div className={`h-9 w-9 ${chrome === 'stamp-ledger' ? 'rounded-sm border border-dashed border-stone-400 bg-white' : 'rounded-full bg-slate-100 border border-slate-200'} flex items-center justify-center overflow-visible`}>
-                  <TikiMascotSvg
-                    route={activeRoute}
-                    theme={holidayTheme}
-                    slot="footer"
-                    size="xs"
-                    className={art?.mascotAnimClass || 'tiki-mascot-bob'}
-                  />
-                </div>
-              )}
+              <TikiMascotSvg
+                route={activeRoute}
+                theme={holidayTheme}
+                slot="footer"
+                size="xs"
+                className={art?.mascotAnimClass || 'tiki-mascot-bob'}
+              />
               <div className="text-left leading-tight">
                 <TikiLogo variant={isDarkChrome ? 'dark' : 'light'} size="sm" />
                 <p className={`text-[10px] font-medium mt-0.5 whitespace-nowrap ${isDarkChrome ? 'text-white/75' : 'text-slate-500'}`}>
@@ -474,23 +459,13 @@ export function TopThemeNavBar({
               </div>
             </button>
 
-            {holidayTheme && isAnniversaryLogoMotif(holidayTheme.motif) ? (
+            {holidayTheme && isAnniversaryLogoMotif(holidayTheme.motif) && (
               <OfficialAnniversaryEmblem
                 motif={holidayTheme.motif}
                 yearLabel={holidayTheme.yearLabel}
                 size="sm"
                 surface={isDarkChrome ? 'dark' : 'light'}
               />
-            ) : (
-              <span
-                className={`hidden xl:inline-flex items-center px-2.5 py-0.5 text-[10px] font-bold tracking-wide whitespace-nowrap ${
-                  isDarkChrome
-                    ? 'rounded-md bg-white/12 text-amber-200 border border-white/20'
-                    : 'rounded-md bg-slate-100 text-slate-700 border border-slate-200'
-                }`}
-              >
-                {art?.conceptName}
-              </span>
             )}
           </div>
 
@@ -689,8 +664,16 @@ export function Sidebar({
   const shellLayout = art?.shellLayout ?? 'left-rail';
   const hideDesktopSidebar = isTopNavShell(shellLayout);
 
-  const isEditorialLight = shellLayout === 'editorial-light';
-  const isSoftLinen = shellLayout === 'soft-linen-rail';
+  const hasDarkChromeOverride =
+    art?.navChrome === 'blueprint-grid-bar' ||
+    art?.navChrome === 'heritage-spine' ||
+    art?.navChrome === 'command-strip' ||
+    art?.navChrome === 'coastal-compass-bar' ||
+    art?.navChrome === 'botanical-frame' ||
+    art?.navChrome === 'studio-minimal';
+
+  const isEditorialLight = !hasDarkChromeOverride && shellLayout === 'editorial-light';
+  const isSoftLinen = !hasDarkChromeOverride && shellLayout === 'soft-linen-rail';
   const isLeftArch = shellLayout === 'left-arch';
   const isFloatingGlass = shellLayout === 'floating-glass';
   const isCockpit = shellLayout === 'cockpit-dark-header';
@@ -779,16 +762,20 @@ export function Sidebar({
             onClick={() => handleNav(canAccessRoute('dashboard') ? 'dashboard' : 'daily')}
             className="w-full flex flex-col items-center cursor-pointer"
           >
-            <div
-              className="w-16 h-16 rounded-full flex items-center justify-center mb-2.5 border-2 border-white shadow-md"
-              style={{ background: 'linear-gradient(135deg, var(--tiki-primary-soft), #fff)' }}
-            >
+            <div className="relative flex items-center justify-center mb-2">
+              <div
+                className="pointer-events-none absolute inset-0 blur-xl opacity-45"
+                style={{
+                  background: 'radial-gradient(circle, var(--tiki-primary-soft) 0%, transparent 72%)',
+                }}
+                aria-hidden="true"
+              />
               <TikiMascotSvg
                 route={activeRoute}
                 theme={holidayTheme}
                 slot="footer"
-                size="sm"
-                className="tiki-overhang-sway"
+                size="md"
+                className="relative tiki-overhang-sway"
               />
             </div>
             <TikiLogo variant="light" size="sm" />
@@ -817,13 +804,20 @@ export function Sidebar({
             onClick={() => handleNav(canAccessRoute('dashboard') ? 'dashboard' : 'daily')}
             className="w-full flex flex-col items-center cursor-pointer"
           >
-            <div className="w-16 h-20 rounded-t-full rounded-b-xl border border-amber-200/45 bg-white/10 flex items-end justify-center pb-1.5 mb-3 shadow-inner">
+            <div className="relative flex items-end justify-center mb-2">
+              <div
+                className="pointer-events-none absolute -inset-2 blur-xl opacity-35"
+                style={{
+                  background: `radial-gradient(circle, ${holidayTheme?.palette.primary || '#FDE68A'} 0%, transparent 70%)`,
+                }}
+                aria-hidden="true"
+              />
               <TikiMascotSvg
                 route={activeRoute}
                 theme={holidayTheme}
                 slot="footer"
-                size="sm"
-                className="tiki-gentle-breathe"
+                size="md"
+                className="relative tiki-gentle-breathe"
               />
             </div>
             <TikiLogo variant="dark" size="sm" />
@@ -876,7 +870,7 @@ export function Sidebar({
                 </span>
               )}
             </div>
-            <div className="mt-3 flex items-center justify-between gap-2 bg-white/[0.06] border border-white/10 px-3 py-2 rounded-[4px]">
+            <div className="mt-3 flex items-center justify-between gap-2 pt-2 border-t border-white/10">
               <div className="min-w-0">
                 <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-amber-200 truncate">
                   {holidayTheme?.sidebarChip || holidayTheme?.badgeText || 'Studio Operasional'}
@@ -923,15 +917,13 @@ export function Sidebar({
               </p>
             </div>
             {isFloatingGlass && (
-              <div className="w-11 h-11 rounded-2xl bg-white/15 border border-white/30 flex items-center justify-center shrink-0 backdrop-blur-md">
-                <TikiMascotSvg
-                  route={activeRoute}
-                  theme={holidayTheme}
-                  slot="footer"
-                  size="xs"
-                  className="tiki-mascot-bob"
-                />
-              </div>
+              <TikiMascotSvg
+                route={activeRoute}
+                theme={holidayTheme}
+                slot="footer"
+                size="sm"
+                className="tiki-mascot-bob shrink-0 -my-1"
+              />
             )}
           </div>
           <div className="mt-1.5 flex items-end justify-between gap-2">
@@ -1131,17 +1123,15 @@ export function Sidebar({
 
         {/* Editorial museum vignette mascot at bottom of broadsheet index */}
         {isEditorialLight && (
-          <div className="pt-5 mt-5 px-2">
-            <div className="border border-stone-900/20 bg-[#F4EFE3] p-3 flex items-center gap-3">
-              <div className="shrink-0 bg-white border border-stone-900/15 p-1">
-                <TikiMascotSvg
-                  route={activeRoute}
-                  theme={holidayTheme}
-                  slot="footer"
-                  size="sm"
-                  className="tiki-editorial-settle"
-                />
-              </div>
+          <div className="pt-4 mt-4 px-2 border-t border-stone-900/15">
+            <div className="flex items-center gap-3 py-2">
+              <TikiMascotSvg
+                route={activeRoute}
+                theme={holidayTheme}
+                slot="footer"
+                size="sm"
+                className="tiki-editorial-settle shrink-0"
+              />
               <div className="min-w-0 leading-snug">
                 <p
                   className="text-[11px] font-bold text-stone-900"
