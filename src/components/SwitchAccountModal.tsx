@@ -312,8 +312,8 @@ export function SwitchAccountModal({
                           >
                             <AccountRowAvatar account={acc} />
                             <div className="min-w-0 flex-1">
-                              <div className="flex items-center gap-1.5">
-                                <p className="text-xs font-bold text-slate-900 min-w-0 truncate">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <p className="text-xs font-bold text-slate-900 min-w-0 leading-snug break-words">
                                   {acc.displayName}
                                 </p>
                                 <span
@@ -322,7 +322,7 @@ export function SwitchAccountModal({
                                   {badge.label}
                                 </span>
                               </div>
-                              <p className="text-[11px] text-slate-500 truncate mt-0.5">
+                              <p className="text-[11px] text-slate-500 leading-snug break-all mt-0.5">
                                 @{acc.username}
                                 {acc.googleEmailHint ? ` · ${acc.googleEmailHint}` : ''}
                               </p>

@@ -204,7 +204,7 @@ export function CorporateView({
   onDeleteRow,
   onUpdateStatus,
 }: CorporateViewProps) {
-  const holidayTheme = useMemo(() => getActiveHolidayTheme(), []);
+  const holidayTheme = getActiveHolidayTheme();
   const titleFontClass = getHolidayTitleFontClass(holidayTheme);
   const [viewMode, setViewMode] = useState<ViewMode>('daily');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
@@ -341,7 +341,7 @@ export function CorporateView({
     }, 3500);
   };
 
-  // Overall annual stats
+  // Overall annual stats + cumulative unpaid piutang carried over from prior years
   const yearSummary = useMemo(() => {
     let total = 0;
     let paid = 0;
@@ -367,16 +367,27 @@ export function CorporateView({
       }
     }
 
+    let carryUnpaid = 0;
+    let carryUnpaidCount = 0;
+    for (const tx of transactions) {
+      if (tx.year <= selectedYear && isCorporateTransaction(tx) && tx.status !== 'terverifikasi') {
+        carryUnpaid += tx.amount;
+        carryUnpaidCount += 1;
+      }
+    }
+
     return {
       total,
       paid,
       unpaid,
+      carryUnpaid,
+      carryUnpaidCount,
       paidCount,
       unpaidCount,
       count: yearCorporateTxs.length,
       latestTx,
     };
-  }, [yearCorporateTxs]);
+  }, [yearCorporateTxs, transactions, selectedYear]);
 
   // Daily filtered rows
   const dailyTxs = useMemo(() => {
@@ -653,10 +664,13 @@ export function CorporateView({
       setNewInsurance('');
     } catch (err) {
       const detail = err instanceof Error ? err.message : '';
+      const lower = detail.toLowerCase();
       setErrorMsg(
-        detail.toLowerCase().includes('permission')
-          ? 'Izin Cloud Firestore menolak penyimpanan pengiriman corporate. Pastikan akun terhubung & Rules terbaru aktif.'
-          : 'Gagal menyimpan pengiriman corporate. Periksa koneksi Anda.'
+        lower.includes('permission')
+          ? 'Izin Cloud Firestore menolak penyimpanan pengiriman corporate. Pastikan akun Google sudah aktif & Firestore Rules terbaru sudah di-Publish di Firebase Console.'
+          : detail && !detail.startsWith('{')
+            ? detail
+            : 'Gagal menyimpan pengiriman corporate. Periksa koneksi Anda.'
       );
     } finally {
       setAddingNew(false);
@@ -969,7 +983,7 @@ export function CorporateView({
       const d = drafts[tx.id] || toDraft(tx);
       const isPaid = tx.status === 'terverifikasi';
       const canEdit = isAdmin || !isPaid;
-      const canDelete = isAdmin || (!isPaid && tx.createdBy === currentUserId);
+      const canDelete = true;
       const calc = computeCorpCharge({
         shipment: parseDigits(d.grossCost),
         surcharge: parseDigits(d.surcharge),
@@ -1073,17 +1087,24 @@ export function CorporateView({
           </td>
           <td className="px-2 py-1.5 border-r border-slate-100">
             {canEdit ? (
-              <input
-                type="text"
-                inputMode="numeric"
-                value={formatInputDigits(d.grossCost)}
-                onChange={(e) => updateDraft(tx.id, { grossCost: e.target.value })}
-                onBlur={() => void commitRow(tx)}
-                onKeyDown={(e) => onEnterKey(e, () => void commitRow(tx))}
-                placeholder="0"
-                aria-label="Tarif / Biaya"
-                className="w-full px-1.5 py-1 text-[11px] font-mono text-right text-slate-800 bg-transparent border border-transparent hover:border-slate-300 focus:border-[#0040C0] focus:bg-white rounded focus:outline-none tabular-nums"
-              />
+              <div className="flex items-center px-1.5 rounded border border-transparent hover:border-slate-300 focus-within:border-[#0040C0] focus-within:bg-white">
+                {parseDigits(d.grossCost) > 0 && (
+                  <span className="font-mono text-[11px] font-semibold text-slate-600 shrink-0 select-none">
+                    Rp
+                  </span>
+                )}
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={formatInputDigits(d.grossCost)}
+                  onChange={(e) => updateDraft(tx.id, { grossCost: e.target.value })}
+                  onBlur={() => void commitRow(tx)}
+                  onKeyDown={(e) => onEnterKey(e, () => void commitRow(tx))}
+                  placeholder="0"
+                  aria-label="Tarif / Biaya"
+                  className="w-full min-w-0 pl-1 py-1 text-[11px] font-mono text-right text-slate-800 bg-transparent focus:outline-none tabular-nums"
+                />
+              </div>
             ) : (
               <div className="text-[11px] text-slate-700">
                 <RupiahCell value={calc.shipment} />
@@ -1283,50 +1304,31 @@ export function CorporateView({
         </div>
       )}
 
-      {/* Contextual 3 KPI Cards */}
-      {viewMode === 'daily' ? (
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-          <KpiCard
-            tone="amber"
-            label="Piutang Corporate (Hari Ini)"
-            value={formatRupiah(dailyTotals.unpaid)}
-            sub={`${dailyTotals.count} resi · ${dailyTotals.pcs} pcs`}
-          />
-          <KpiCard
-            tone="red"
-            label="Total Pengiriman (Hari Ini)"
-            value={formatRupiah(dailyTotals.total)}
-            sub="Menunggu pelunasan invoice bila tempo"
-          />
-          <KpiCard
-            tone="navy"
-            label={`Piutang Tahun ${selectedYear}`}
-            value={formatRupiah(yearSummary.unpaid)}
-            sub={`${yearSummary.count} pengiriman`}
-          />
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-          <KpiCard
-            tone="amber"
-            label="Piutang Corporate"
-            value={formatRupiah(yearSummary.unpaid)}
-            sub={`${yearSummary.unpaidCount} pengiriman menunggu pelunasan`}
-          />
-          <KpiCard
-            tone="red"
-            label={`Total Tagihan (${selectedYear})`}
-            value={formatRupiah(yearSummary.total)}
-            sub={`${yearSummary.count} pengiriman tercatat`}
-          />
-          <KpiCard
-            tone="navy"
-            label="Total Pengiriman"
-            value={`${yearSummary.count} resi`}
-            sub={`${companyGroups.length} perusahaan aktif`}
-          />
-        </div>
-      )}
+      {/* Clean KPI Cards (cumulative unpaid piutang carried over across years) */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+        <KpiCard
+          tone="amber"
+          label="Piutang Corporate Belum Dibayar"
+          value={formatRupiah(yearSummary.carryUnpaid)}
+          sub={
+            yearSummary.carryUnpaidCount > 0
+              ? `${yearSummary.carryUnpaidCount} resi belum lunas`
+              : undefined
+          }
+        />
+        <KpiCard
+          tone="blue"
+          label={`Tagihan Corporate (${selectedYear})`}
+          value={formatRupiah(yearSummary.total)}
+          sub={`${yearSummary.count} resi`}
+        />
+        <KpiCard
+          tone="emerald"
+          label={`Sudah Dibayar (${selectedYear})`}
+          value={formatRupiah(yearSummary.paid)}
+          sub={`${yearSummary.paidCount} resi lunas`}
+        />
+      </div>
 
       {/* View Mode Tabs + Filter Controls */}
       <div className="bg-white border border-slate-200 rounded-xl p-3 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 no-print">
@@ -1500,21 +1502,28 @@ export function CorporateView({
                     />
                   </td>
                   <td className="px-1.5 py-2 border-r border-blue-100">
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      value={formatInputDigits(newGrossCost)}
-                      onChange={(e) => setNewGrossCost(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          e.preventDefault();
-                          void handleAddShipment();
-                        }
-                      }}
-                      placeholder="0"
-                      aria-label="Tarif / Biaya"
-                      className="w-full px-1.5 py-1.5 text-[11px] font-mono text-right rounded-md border border-blue-300 bg-white focus:border-[#0040C0] focus:outline-none"
-                    />
+                    <div className="flex items-center px-1.5 py-1.5 rounded-md border border-blue-300 bg-white focus-within:border-[#0040C0]">
+                      {parseDigits(newGrossCost) > 0 && (
+                        <span className="font-mono text-[11px] font-semibold text-slate-600 shrink-0 select-none">
+                          Rp
+                        </span>
+                      )}
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        value={formatInputDigits(newGrossCost)}
+                        onChange={(e) => setNewGrossCost(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            void handleAddShipment();
+                          }
+                        }}
+                        placeholder="0"
+                        aria-label="Tarif / Biaya"
+                        className="w-full min-w-0 pl-1 text-[11px] font-mono text-right bg-transparent focus:outline-none tabular-nums"
+                      />
+                    </div>
                   </td>
                   <td className="px-1.5 py-2 border-r border-blue-100">
                     <select

@@ -66,6 +66,7 @@ export type HolidayRouteKey =
   | 'dashboard'
   | 'daily'
   | 'utang'
+  | 'brankas'
   | 'corporate'
   | 'cod'
   | 'sub_agen'
@@ -83,7 +84,9 @@ export interface CourierRiddle {
 }
 
 export function getRouteMotionClass(route: HolidayRouteKey): string {
-  if (route === 'settings' || route === 'guide' || route === 'trash') return 'tiki-enter-dashboard';
+  if (route === 'settings' || route === 'guide' || route === 'trash' || route === 'brankas') {
+    return 'tiki-enter-dashboard';
+  }
   return `tiki-enter-${route}`;
 }
 
@@ -883,17 +886,1159 @@ export function getMonthlyTheme(dateInput: Date = new Date()): HolidayTheme {
   };
 }
 
+export const THEME_PREVIEW_STORAGE_KEY = 'tiki_theme_preview_date_v1';
+export const THEME_PREVIEW_EVENT = 'tiki-theme-preview-change';
+
+export type ThemePreviewCategory = 'keagamaan' | 'nasional' | 'bulanan';
+
+export interface ThemePreviewPreset {
+  id: string;
+  label: string;
+  dateISO: string;
+  category: ThemePreviewCategory;
+  note?: string;
+}
+
+export type ThemeCalendarBasis =
+  | 'Masehi'
+  | 'Hijriyah'
+  | 'Imlek'
+  | 'Saka (Nyepi)'
+  | 'Paskah'
+  | 'Waisak';
+
+export interface ThemeScheduleEntry {
+  id: string;
+  name: string;
+  motif: HolidayMotif | 'nuzul';
+  priority: 1 | 2 | 3;
+  priorityLabel: string;
+  category: ThemePreviewCategory;
+  calendarBasis: ThemeCalendarBasis;
+  ruleLabel: string;
+  startISO: string | null;
+  endISO: string | null;
+  displayPeriod: string;
+  actualPeriod: string;
+  durationDays: number;
+  actualDays: number;
+  peakDateISO: string | null;
+  note?: string;
+  statusNote?: string;
+  sampleDateISO: string | null;
+  isEstimated?: boolean;
+  accentColor: string;
+}
+
+export interface ThemeMonthlyScheduleEntry {
+  month: number; // 1..12
+  monthName: string;
+  themeTitle: string;
+  motif: HolidayMotif;
+  ranges: Array<{ startISO: string; endISO: string; days: number }>;
+  displayRanges: string;
+  totalActiveDays: number;
+  sampleDateISO: string | null;
+  accentColor: string;
+}
+
+export interface ThemeTimelineRun {
+  id: string;
+  startISO: string;
+  endISO: string;
+  displayPeriod: string;
+  days: number;
+  title: string;
+  badgeText: string;
+  motif: HolidayMotif;
+  isHoliday: boolean;
+  accentColor: string;
+}
+
+export interface YearlyThemeSchedule {
+  year: number;
+  hasFixedLunarTables: boolean;
+  holidayEntries: ThemeScheduleEntry[];
+  monthlyEntries: ThemeMonthlyScheduleEntry[];
+  timelineRuns: ThemeTimelineRun[];
+}
+
+const MONTH_NAMES_SHORT_ID = [
+  'Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun',
+  'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des',
+];
+
+const MONTH_NAMES_FULL_ID = [
+  'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
+  'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember',
+];
+
+/**
+ * Pure Meeus/Jones/Butcher Gregorian Easter calculation (valid for any year).
+ */
+function computeEasterDate(year: number): [number, number, number] {
+  const a = year % 19;
+  const b = Math.floor(year / 100);
+  const c = year % 100;
+  const d = Math.floor(b / 4);
+  const e = b % 4;
+  const f = Math.floor((b + 8) / 25);
+  const g = Math.floor((b - f + 1) / 3);
+  const h = (19 * a + b - d - g + 15) % 30;
+  const i = Math.floor(c / 4);
+  const k = c % 4;
+  const l = (32 + 2 * e + 2 * i - h - k) % 7;
+  const m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const month = Math.floor((h + l - 7 * m + 114) / 31);
+  const day = ((h + l - 7 * m + 114) % 31) + 1;
+  return [year, month, day];
+}
+
+function getResolvedPaskahDate(year: number): [number, number, number] {
+  return PASKAH_DATES[year] || computeEasterDate(year);
+}
+
+export function formatIsoShortId(iso: string): string {
+  const [y, m, d] = iso.split('-').map(Number);
+  if (!y || !m || !d) return iso;
+  return `${d} ${MONTH_NAMES_SHORT_ID[m - 1] || m} ${y}`;
+}
+
+function formatDateSpanId(startISO: string, endISO: string): string {
+  if (startISO === endISO) return formatIsoShortId(startISO);
+  const [y1, m1, d1] = startISO.split('-').map(Number);
+  const [y2, m2, d2] = endISO.split('-').map(Number);
+  if (y1 === y2 && m1 === m2) {
+    return `${d1}–${d2} ${MONTH_NAMES_SHORT_ID[m1 - 1]} ${y1}`;
+  }
+  if (y1 === y2) {
+    return `${d1} ${MONTH_NAMES_SHORT_ID[m1 - 1]} – ${d2} ${MONTH_NAMES_SHORT_ID[m2 - 1]} ${y1}`;
+  }
+  return `${formatIsoShortId(startISO)} – ${formatIsoShortId(endISO)}`;
+}
+
+function compressIsoDaysToRanges(
+  isoList: string[]
+): Array<{ startISO: string; endISO: string; days: number }> {
+  if (isoList.length === 0) return [];
+  const sorted = [...new Set(isoList)].sort();
+  const ranges: Array<{ startISO: string; endISO: string; days: number }> = [];
+  let start = sorted[0];
+  let prev = sorted[0];
+  let count = 1;
+  for (let i = 1; i < sorted.length; i++) {
+    const curr = sorted[i];
+    const [py, pm, pd] = prev.split('-').map(Number);
+    const [cy, cm, cd] = curr.split('-').map(Number);
+    const gap = toDayIndex(cy, cm, cd) - toDayIndex(py, pm, pd);
+    if (gap === 1) {
+      prev = curr;
+      count += 1;
+    } else {
+      ranges.push({ startISO: start, endISO: prev, days: count });
+      start = curr;
+      prev = curr;
+      count = 1;
+    }
+  }
+  ranges.push({ startISO: start, endISO: prev, days: count });
+  return ranges;
+}
+
+function formatRangesCompact(
+  ranges: Array<{ startISO: string; endISO: string; days: number }>
+): string {
+  if (ranges.length === 0) return 'Tidak tayang';
+  return ranges.map((r) => formatDateSpanId(r.startISO, r.endISO)).join('; ');
+}
+
+function findDatesForHijri(
+  year: number,
+  targetMonth: number,
+  minDay: number,
+  maxDay: number
+): string[] {
+  const results: string[] = [];
+  const daysInYear =
+    toDayIndex(year + 1, 1, 1) - toDayIndex(year, 1, 1);
+  for (let i = 0; i < daysInYear; i++) {
+    const dt = new Date(year, 0, 1 + i, 12, 0, 0);
+    const h = getHijriParts(dt);
+    if (h && h.month === targetMonth && h.day >= minDay && h.day <= maxDay) {
+      results.push(formatYmdIso(dt.getFullYear(), dt.getMonth() + 1, dt.getDate()));
+    }
+  }
+  return results;
+}
+
+function getAllDaysInYear(year: number): Array<{ iso: string; date: Date; month: number; day: number; hijri: { month: number; day: number } | null }> {
+  const totalDays = toDayIndex(year + 1, 1, 1) - toDayIndex(year, 1, 1);
+  const days: Array<{ iso: string; date: Date; month: number; day: number; hijri: { month: number; day: number } | null }> = [];
+  for (let i = 0; i < totalDays; i++) {
+    const dt = new Date(year, 0, 1 + i, 12, 0, 0);
+    const m = dt.getMonth() + 1;
+    const d = dt.getDate();
+    days.push({
+      iso: formatYmdIso(year, m, d),
+      date: dt,
+      month: m,
+      day: d,
+      hijri: getHijriParts(dt),
+    });
+  }
+  return days;
+}
+
+function buildRangeAround(
+  peak: [number, number, number],
+  daysBefore: number,
+  daysAfter: number,
+  clipYear: number
+): string[] {
+  const out: string[] = [];
+  for (let offset = -daysBefore; offset <= daysAfter; offset++) {
+    const [y, m, d] = addDaysYMD(peak, offset);
+    if (y === clipYear) {
+      out.push(formatYmdIso(y, m, d));
+    }
+  }
+  return out;
+}
+
+export function getThemePreviewDateISO(): string | null {
+  try {
+    if (typeof window === 'undefined') return null;
+    const raw = window.localStorage.getItem(THEME_PREVIEW_STORAGE_KEY);
+    if (!raw || !/^\d{4}-\d{2}-\d{2}$/.test(raw)) return null;
+    return raw;
+  } catch {
+    return null;
+  }
+}
+
+export function setThemePreviewDateISO(isoDate: string | null): void {
+  try {
+    if (typeof window === 'undefined') return;
+    if (isoDate && /^\d{4}-\d{2}-\d{2}$/.test(isoDate)) {
+      window.localStorage.setItem(THEME_PREVIEW_STORAGE_KEY, isoDate);
+    } else {
+      window.localStorage.removeItem(THEME_PREVIEW_STORAGE_KEY);
+    }
+    window.dispatchEvent(new CustomEvent(THEME_PREVIEW_EVENT, { detail: isoDate }));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function parseIsoLocalDate(iso: string): Date {
+  const [y, m, d] = iso.split('-').map(Number);
+  return new Date(y, (m || 1) - 1, d || 1, 12, 0, 0);
+}
+
+function formatYmdIso(y: number, m: number, d: number): string {
+  return `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+}
+
+function findDateForHijri(year: number, targetMonth: number, targetDay: number): string | null {
+  // Scan current year (and Jan of next year if needed) to find exact Gregorian date for Hijri target
+  for (let dayOffset = 0; dayOffset < 370; dayOffset++) {
+    const dt = new Date(year, 0, 1 + dayOffset, 12, 0, 0);
+    const h = getHijriParts(dt);
+    if (h && h.month === targetMonth && h.day === targetDay) {
+      return formatYmdIso(dt.getFullYear(), dt.getMonth() + 1, dt.getDate());
+    }
+  }
+  return null;
+}
+
+export function getThemePreviewPresets(baseYear: number = 2027): ThemePreviewPreset[] {
+  const y = baseYear >= 2025 && baseYear <= 2035 ? baseYear : 2027;
+  const pickTable = (tbl: Record<number, [number, number, number]>, fallback: string): string => {
+    const tuple = tbl[y];
+    return tuple ? formatYmdIso(tuple[0], tuple[1], tuple[2]) : fallback;
+  };
+  const paskahTuple = getResolvedPaskahDate(y);
+  const jumatAgungTuple = addDaysYMD(paskahTuple, -2);
+  const kenaikanTuple = addDaysYMD(paskahTuple, 39);
+
+  const ramadhan10 = findDateForHijri(y, 9, 10) || `${y}-02-18`;
+  const nuzul17 = findDateForHijri(y, 9, 17) || `${y}-02-25`;
+  const muharram1 = findDateForHijri(y, 1, 1) || `${y}-06-06`;
+  const maulid12 = findDateForHijri(y, 3, 12) || `${y}-08-15`;
+  const isra27 = findDateForHijri(y, 7, 27) || `${y}-01-06`;
+  const idulfitriFallback = findDateForHijri(y, 10, 1) || `${y}-03-10`;
+  const iduladhaFallback = findDateForHijri(y, 12, 10) || `${y}-05-17`;
+
+  // Pick a clean non-holiday fallback date per month for monthly themes
+  const monthlySampleDates: Array<[string, string, string]> = [
+    ['jan', 'Januari — Langkah Awal Nusantara', `${y}-01-20`],
+    ['feb', 'Februari — Jembatan Kiriman', `${y}-02-24`],
+    ['mar', 'Maret — Ekspedisi Langit Cerah', `${y}-03-20`],
+    ['apr', 'April — Menjangkau Pelosok', `${y}-04-15`],
+    ['may', 'Mei — Gerak Cepat Satu Negeri', `${y}-05-10`],
+    ['jun', 'Juni — Menapak Tengah Tahun', `${y}-06-15`],
+    ['jul', 'Juli — Armada Laut Nusantara', `${y}-07-10`],
+    ['aug', 'Agustus — Semangat Merah Putih', `${y}-08-05`],
+    ['sep', 'September — Panen Kemitraan', `${y}-09-10`],
+    ['oct', 'Oktober — Jangkauan Lintas Negara', `${y}-10-15`],
+    ['nov', 'November — Bukit & Lembah', `${y}-11-18`],
+    ['dec', 'Desember — Kilas Akhir Tahun', `${y}-12-10`],
+  ];
+
+  // Ensure each monthly preset truly resolves to its monthly theme (skip Ramadhan/holidays if colliding)
+  const monthlyPresets: ThemePreviewPreset[] = monthlySampleDates.map(([key, label, fallbackIso]) => {
+    const monthNum = Number(fallbackIso.slice(5, 7));
+    let chosenIso = fallbackIso;
+    for (let day = 4; day <= 27; day++) {
+      const candidate = formatYmdIso(y, monthNum, day);
+      const t = evaluateHolidayTheme(parseIsoLocalDate(candidate));
+      if (t.isHoliday === false) {
+        chosenIso = candidate;
+        break;
+      }
+    }
+    return {
+      id: `month-${key}`,
+      label,
+      dateISO: chosenIso,
+      category: 'bulanan',
+    };
+  });
+
+  const presets: ThemePreviewPreset[] = [
+    // Keagamaan & Tahun Baru
+    { id: 'newyear', label: `Tahun Baru ${y}`, dateISO: `${y}-01-01`, category: 'keagamaan', note: '27 Des – 3 Jan' },
+    ...(IMLEK_DATES[y]
+      ? [{ id: 'imlek', label: 'Tahun Baru Imlek', dateISO: pickTable(IMLEK_DATES, `${y}-02-06`), category: 'keagamaan' as const, note: 'H-3 s.d. H+2' }]
+      : []),
+    { id: 'ramadhan', label: 'Ramadhan (Hari ke-10)', dateISO: ramadhan10, category: 'keagamaan', note: '1–30 Ramadhan' },
+    { id: 'nuzul', label: "Nuzulul Qur'an", dateISO: nuzul17, category: 'keagamaan', note: '17 Ramadhan' },
+    { id: 'idulfitri', label: 'Idulfitri', dateISO: pickTable(IDUL_FITRI_DATES, idulfitriFallback), category: 'keagamaan', note: 'H-2 s.d. H+4' },
+    ...(NYEPI_DATES[y]
+      ? [{ id: 'nyepi', label: 'Hari Suci Nyepi', dateISO: pickTable(NYEPI_DATES, `${y}-03-09`), category: 'keagamaan' as const, note: 'H-1 s.d. H+1' }]
+      : []),
+    { id: 'jumatagung', label: 'Jumat Agung', dateISO: formatYmdIso(...jumatAgungTuple), category: 'keagamaan', note: 'Paskah - 2' },
+    { id: 'paskah', label: 'Hari Raya Paskah', dateISO: formatYmdIso(...paskahTuple), category: 'keagamaan', note: 'H-1 s.d. H+1' },
+    { id: 'kenaikan', label: 'Kenaikan Yesus Kristus', dateISO: formatYmdIso(...kenaikanTuple), category: 'keagamaan', note: 'Paskah + 39' },
+    { id: 'iduladha', label: 'Iduladha', dateISO: pickTable(IDUL_ADHA_DATES, iduladhaFallback), category: 'keagamaan', note: 'H-1 s.d. H+2' },
+    ...(WAISAK_DATES[y]
+      ? [{ id: 'waisak', label: 'Hari Raya Waisak', dateISO: pickTable(WAISAK_DATES, `${y}-05-20`), category: 'keagamaan' as const, note: 'H-1 s.d. H+1' }]
+      : []),
+    { id: 'muharram', label: 'Tahun Baru Islam', dateISO: muharram1, category: 'keagamaan', note: '1–2 Muharram' },
+    { id: 'maulid', label: 'Maulid Nabi', dateISO: maulid12, category: 'keagamaan', note: '11–13 Rabiulawal' },
+    { id: 'isramikraj', label: 'Isra Mikraj', dateISO: isra27, category: 'keagamaan', note: '26–28 Rajab' },
+    { id: 'natal', label: 'Hari Raya Natal', dateISO: `${y}-12-25`, category: 'keagamaan', note: '23–26 Des' },
+    // Nasional & HUT TIKI
+    { id: 'hutri', label: 'HUT RI (17 Agustus)', dateISO: `${y}-08-17`, category: 'nasional', note: 'H-10 s/d H+10 (7–27 Agu)' },
+    { id: 'hut_tiki', label: 'HUT TIKI Nasional (1 Sep)', dateISO: `${y}-09-01`, category: 'nasional', note: 'H-10 s/d H+10 (22 Agu – 11 Sep)' },
+    { id: 'sumpahpemuda', label: 'Sumpah Pemuda', dateISO: `${y}-10-28`, category: 'nasional', note: '27–29 Okt' },
+    { id: 'pahlawan', label: 'Hari Pahlawan', dateISO: `${y}-11-10`, category: 'nasional', note: '9–11 Nov' },
+    { id: 'hariibu', label: 'Hari Ibu (22 Des)', dateISO: `${y}-12-22`, category: 'nasional', note: '20–22 Des · Edisi Floral Tribute' },
+    { id: 'kartini', label: 'Hari Kartini', dateISO: `${y}-04-21`, category: 'nasional', note: '20–22 Apr' },
+    { id: 'buruh', label: 'Hari Buruh', dateISO: `${y}-05-01`, category: 'nasional', note: '30 Apr – 2 Mei' },
+    { id: 'pancasila', label: 'Hari Lahir Pancasila', dateISO: `${y}-06-01`, category: 'nasional', note: '31 Mei – 2 Jun' },
+    { id: 'pramuka', label: 'Hari Pramuka', dateISO: `${y}-08-14`, category: 'nasional', note: '13–15 Agu' },
+    { id: 'batik', label: 'Hari Batik Nasional', dateISO: `${y}-10-02`, category: 'nasional', note: '2–3 Okt' },
+    { id: 'tni', label: 'Dirgahayu TNI', dateISO: `${y}-10-05`, category: 'nasional', note: '4–6 Okt' },
+    { id: 'dokter', label: 'Hari Dokter Indonesia', dateISO: `${y}-10-24`, category: 'nasional', note: '23–25 Okt' },
+    { id: 'guru', label: 'Hari Guru Nasional', dateISO: `${y}-11-25`, category: 'nasional', note: '24–26 Nov' },
+    { id: 'pmi', label: 'Hari PMI', dateISO: `${y}-09-17`, category: 'nasional', note: '16–18 Sep' },
+    { id: 'tani', label: 'Hari Tani Nasional', dateISO: `${y}-09-24`, category: 'nasional', note: '23–25 Sep' },
+    { id: 'valentine', label: 'Hari Valentine', dateISO: `${y}-02-14`, category: 'nasional', note: '13–15 Feb' },
+    { id: 'pers', label: 'Hari Pers Nasional', dateISO: `${y}-02-09`, category: 'nasional', note: '8–10 Feb' },
+    ...monthlyPresets,
+  ];
+  return presets;
+}
+
+/**
+ * Generates the exact resolved theme schedule for any given Gregorian year,
+ * combining holiday priority rules, fixed SKB/calendar tables, Hijri/Easter calculations,
+ * monthly fallback windows, and the actual contiguous day-by-day timeline.
+ */
+export function getThemeScheduleForYear(year: number): YearlyThemeSchedule {
+  const days = getAllDaysInYear(year);
+  const resolvedByIso = new Map<string, HolidayTheme>();
+  const actualDaysByMotif = new Map<string, string[]>();
+  const monthActiveDays = new Map<number, string[]>();
+
+  for (const d of days) {
+    const t = evaluateHolidayTheme(d.date);
+    resolvedByIso.set(d.iso, t);
+
+    let bucketKey: string = t.motif;
+    if (t.motif === 'ramadhan' && d.hijri?.month === 9 && d.hijri.day === 17) {
+      bucketKey = 'nuzul';
+    }
+    // Split Feb 27–28 Hari Gizi from Jan 24–26 Hari Gizi
+    if (t.motif === 'gizi' && d.month === 2) {
+      bucketKey = 'gizi_feb';
+    }
+    const existing = actualDaysByMotif.get(bucketKey) || [];
+    existing.push(d.iso);
+    actualDaysByMotif.set(bucketKey, existing);
+
+    if (t.isHoliday === false) {
+      const mList = monthActiveDays.get(d.month) || [];
+      mList.push(d.iso);
+      monthActiveDays.set(d.month, mList);
+    }
+  }
+
+  // Contiguous day-by-day timeline runs
+  const timelineRuns: ThemeTimelineRun[] = [];
+  for (const d of days) {
+    const t = resolvedByIso.get(d.iso)!;
+    const isNuzul = t.motif === 'ramadhan' && d.hijri?.month === 9 && d.hijri.day === 17;
+    const runTitle = isNuzul ? "Nuzulul Qur'an (17 Ramadhan)" : t.title;
+    const last = timelineRuns[timelineRuns.length - 1];
+    if (last && last.motif === t.motif && last.isHoliday === (t.isHoliday !== false) && last.title === runTitle) {
+      last.endISO = d.iso;
+      last.days += 1;
+      last.displayPeriod = formatDateSpanId(last.startISO, last.endISO);
+    } else {
+      timelineRuns.push({
+        id: `${d.iso}-${t.motif}`,
+        startISO: d.iso,
+        endISO: d.iso,
+        displayPeriod: formatIsoShortId(d.iso),
+        days: 1,
+        title: runTitle,
+        badgeText: isNuzul ? "17 Ramadhan · Nuzulul Qur'an" : t.badgeText,
+        motif: t.motif,
+        isHoliday: t.isHoliday !== false,
+        accentColor: t.palette.accent || t.palette.primary,
+      });
+    }
+  }
+
+  const makeEntry = (cfg: {
+    id: string;
+    name: string;
+    motif: HolidayMotif | 'nuzul';
+    bucketKey?: string;
+    priority: 1 | 2 | 3;
+    category: ThemePreviewCategory;
+    calendarBasis: ThemeCalendarBasis;
+    ruleLabel: string;
+    windowDays: string[];
+    peakDateISO?: string | null;
+    note?: string;
+    isEstimated?: boolean;
+    accentColor?: string;
+  }): ThemeScheduleEntry => {
+    const priorityLabel =
+      cfg.priority === 1
+        ? 'Prioritas 1 · Utama'
+        : cfg.priority === 2
+          ? 'Prioritas 2 · Nasional'
+          : 'Prioritas 3 · Ramadhan';
+
+    const winRanges = compressIsoDaysToRanges(cfg.windowDays);
+    const actualList = actualDaysByMotif.get(cfg.bucketKey || cfg.motif) || [];
+    const actualRanges = compressIsoDaysToRanges(actualList);
+
+    const sampleDateISO =
+      (cfg.peakDateISO && actualList.includes(cfg.peakDateISO) ? cfg.peakDateISO : null) ||
+      actualList[Math.floor(actualList.length / 2)] ||
+      cfg.peakDateISO ||
+      cfg.windowDays[0] ||
+      null;
+
+    const sampleTheme = sampleDateISO ? resolvedByIso.get(sampleDateISO) : null;
+    const accentColor = cfg.accentColor || sampleTheme?.palette?.accent || '#0040C0';
+
+    let statusNote: string | undefined;
+    if (cfg.windowDays.length === 0) {
+      statusNote =
+        cfg.calendarBasis === 'Imlek' || cfg.calendarBasis === 'Saka (Nyepi)' || cfg.calendarBasis === 'Waisak'
+          ? `Menunggu penetapan kalender resmi ${year}`
+          : `Tidak jatuh di tahun ${year}`;
+    } else if (actualList.length === 0) {
+      const firstHit = resolvedByIso.get(cfg.windowDays[0]);
+      statusNote = firstHit
+        ? `Tertutup oleh ${firstHit.sidebarChip || firstHit.badgeText}`
+        : 'Tertutup oleh tema prioritas lebih tinggi';
+    } else if (actualList.length < cfg.windowDays.length) {
+      const overriddenCount = cfg.windowDays.length - actualList.length;
+      statusNote = `${overriddenCount} hari tertutup tema prioritas lebih tinggi`;
+    }
+
+    return {
+      id: cfg.id,
+      name: cfg.name,
+      motif: cfg.motif,
+      priority: cfg.priority,
+      priorityLabel,
+      category: cfg.category,
+      calendarBasis: cfg.calendarBasis,
+      ruleLabel: cfg.ruleLabel,
+      startISO: winRanges[0]?.startISO || null,
+      endISO: winRanges[winRanges.length - 1]?.endISO || null,
+      displayPeriod: formatRangesCompact(winRanges),
+      actualPeriod: formatRangesCompact(actualRanges),
+      durationDays: cfg.windowDays.length,
+      actualDays: actualList.length,
+      peakDateISO: cfg.peakDateISO || null,
+      note: cfg.note,
+      statusNote,
+      sampleDateISO,
+      isEstimated: cfg.isEstimated,
+      accentColor,
+    };
+  };
+
+  const paskahTuple = getResolvedPaskahDate(year);
+  const jumatAgungTuple = addDaysYMD(paskahTuple, -2);
+  const kenaikanTuple = addDaysYMD(paskahTuple, 39);
+  const paskahEstimated = !PASKAH_DATES[year];
+
+  const lebaranTuple = IDUL_FITRI_DATES[year];
+  const lebaranHijriDays = lebaranTuple
+    ? buildRangeAround(lebaranTuple, 2, 4, year)
+    : [
+        ...findDatesForHijri(year, 9, 29, 30),
+        ...findDatesForHijri(year, 10, 1, 4),
+      ];
+  const lebaranPeak = lebaranTuple
+    ? formatYmdIso(...lebaranTuple)
+    : findDateForHijri(year, 10, 1);
+
+  const adhaTuple = IDUL_ADHA_DATES[year];
+  const adhaDays = adhaTuple
+    ? buildRangeAround(adhaTuple, 1, 2, year)
+    : findDatesForHijri(year, 12, 9, 12);
+  const adhaPeak = adhaTuple
+    ? formatYmdIso(...adhaTuple)
+    : findDateForHijri(year, 12, 10);
+
+  const imlekTuple = IMLEK_DATES[year];
+  const nyepiTuple = NYEPI_DATES[year];
+  const waisakTuple = WAISAK_DATES[year];
+
+  const muharramDays = findDatesForHijri(year, 1, 1, 2);
+  const maulidDays = findDatesForHijri(year, 3, 11, 13);
+  const israDays = findDatesForHijri(year, 7, 26, 28);
+  const ramadhanAllDays = findDatesForHijri(year, 9, 1, 30);
+  const nuzulDays = findDatesForHijri(year, 9, 17, 17);
+  const ramadhanWithoutNuzul = ramadhanAllDays.filter((iso) => !nuzulDays.includes(iso));
+
+  const newYearDays = [
+    ...buildRangeAround([year, 1, 1], 0, 2, year),
+    ...buildRangeAround([year, 12, 27], 0, 4, year),
+  ];
+
+  const ymdRange = (m1: number, d1: number, m2: number, d2: number): string[] => {
+    const out: string[] = [];
+    for (const d of days) {
+      const k = d.month * 100 + d.day;
+      if (k >= m1 * 100 + d1 && k <= m2 * 100 + d2) out.push(d.iso);
+    }
+    return out;
+  };
+
+  const tikiAge = Math.max(1, year - 1970);
+  const tikiTagline = HUT_TIKI_YEARLY_THEMES[year];
+  const riAge = Math.max(1, year - 1945);
+
+  const holidayEntries: ThemeScheduleEntry[] = [
+    // PRIORITY 1: Major Religious & New Year
+    makeEntry({
+      id: 'idulfitri',
+      name: 'Hari Raya Idulfitri',
+      motif: 'lebaran',
+      priority: 1,
+      category: 'keagamaan',
+      calendarBasis: 'Hijriyah',
+      ruleLabel: 'H-2 s.d. H+4 (1 Syawal)',
+      windowDays: lebaranHijriDays,
+      peakDateISO: lebaranPeak,
+      isEstimated: !lebaranTuple,
+      accentColor: '#059669',
+    }),
+    makeEntry({
+      id: 'iduladha',
+      name: 'Hari Raya Iduladha',
+      motif: 'iduladha',
+      priority: 1,
+      category: 'keagamaan',
+      calendarBasis: 'Hijriyah',
+      ruleLabel: 'H-1 s.d. H+2 (10 Zulhijah)',
+      windowDays: adhaDays,
+      peakDateISO: adhaPeak,
+      isEstimated: !adhaTuple,
+      accentColor: '#047857',
+    }),
+    makeEntry({
+      id: 'natal',
+      name: 'Hari Raya Natal',
+      motif: 'natal',
+      priority: 1,
+      category: 'keagamaan',
+      calendarBasis: 'Masehi',
+      ruleLabel: '23–26 Desember',
+      windowDays: ymdRange(12, 23, 12, 26),
+      peakDateISO: `${year}-12-25`,
+      accentColor: '#B91C1C',
+    }),
+    makeEntry({
+      id: 'newyear',
+      name: `Tahun Baru Masehi (${year} & ${year + 1})`,
+      motif: 'newyear',
+      priority: 1,
+      category: 'keagamaan',
+      calendarBasis: 'Masehi',
+      ruleLabel: '27 Des – 3 Jan',
+      windowDays: newYearDays,
+      peakDateISO: `${year}-01-01`,
+      note: 'Menampilkan edisi tahun yang sedang disambut di akhir Desember.',
+      accentColor: '#1E3A8A',
+    }),
+    makeEntry({
+      id: 'imlek',
+      name: 'Tahun Baru Imlek',
+      motif: 'imlek',
+      priority: 1,
+      category: 'keagamaan',
+      calendarBasis: 'Imlek',
+      ruleLabel: 'H-3 s.d. H+2',
+      windowDays: imlekTuple ? buildRangeAround(imlekTuple, 3, 2, year) : [],
+      peakDateISO: imlekTuple ? formatYmdIso(...imlekTuple) : null,
+      accentColor: '#DC2626',
+    }),
+    makeEntry({
+      id: 'nyepi',
+      name: 'Hari Suci Nyepi',
+      motif: 'nyepi',
+      priority: 1,
+      category: 'keagamaan',
+      calendarBasis: 'Saka (Nyepi)',
+      ruleLabel: 'H-1 s.d. H+1',
+      windowDays: nyepiTuple ? buildRangeAround(nyepiTuple, 1, 1, year) : [],
+      peakDateISO: nyepiTuple ? formatYmdIso(...nyepiTuple) : null,
+      accentColor: '#4338CA',
+    }),
+    makeEntry({
+      id: 'jumatagung',
+      name: 'Wafat Yesus Kristus (Jumat Agung)',
+      motif: 'jumatagung',
+      priority: 1,
+      category: 'keagamaan',
+      calendarBasis: 'Paskah',
+      ruleLabel: 'Paskah − 2 hari',
+      windowDays: buildRangeAround(jumatAgungTuple, 0, 0, year),
+      peakDateISO: formatYmdIso(...jumatAgungTuple),
+      isEstimated: paskahEstimated,
+      accentColor: '#475569',
+    }),
+    makeEntry({
+      id: 'paskah',
+      name: 'Hari Raya Paskah',
+      motif: 'paskah',
+      priority: 1,
+      category: 'keagamaan',
+      calendarBasis: 'Paskah',
+      ruleLabel: 'H-1 s.d. H+1',
+      windowDays: buildRangeAround(paskahTuple, 1, 1, year),
+      peakDateISO: formatYmdIso(...paskahTuple),
+      isEstimated: paskahEstimated,
+      accentColor: '#7C3AED',
+    }),
+    makeEntry({
+      id: 'kenaikan',
+      name: 'Kenaikan Yesus Kristus',
+      motif: 'kenaikan',
+      priority: 1,
+      category: 'keagamaan',
+      calendarBasis: 'Paskah',
+      ruleLabel: 'Paskah + 39 hari',
+      windowDays: buildRangeAround(kenaikanTuple, 0, 0, year),
+      peakDateISO: formatYmdIso(...kenaikanTuple),
+      isEstimated: paskahEstimated,
+      accentColor: '#0284C7',
+    }),
+    makeEntry({
+      id: 'waisak',
+      name: 'Hari Raya Waisak',
+      motif: 'waisak',
+      priority: 1,
+      category: 'keagamaan',
+      calendarBasis: 'Waisak',
+      ruleLabel: 'H-1 s.d. H+1',
+      windowDays: waisakTuple ? buildRangeAround(waisakTuple, 1, 1, year) : [],
+      peakDateISO: waisakTuple ? formatYmdIso(...waisakTuple) : null,
+      accentColor: '#B45309',
+    }),
+    makeEntry({
+      id: 'muharram',
+      name: 'Tahun Baru Islam (1 Muharram)',
+      motif: 'islami',
+      priority: 1,
+      category: 'keagamaan',
+      calendarBasis: 'Hijriyah',
+      ruleLabel: '1–2 Muharram',
+      windowDays: muharramDays,
+      peakDateISO: muharramDays[0] || null,
+      isEstimated: true,
+      accentColor: '#0F766E',
+    }),
+    makeEntry({
+      id: 'maulid',
+      name: 'Maulid Nabi Muhammad SAW',
+      motif: 'maulid',
+      priority: 1,
+      category: 'keagamaan',
+      calendarBasis: 'Hijriyah',
+      ruleLabel: '11–13 Rabiulawal',
+      windowDays: maulidDays,
+      peakDateISO: maulidDays[1] || maulidDays[0] || null,
+      isEstimated: true,
+      accentColor: '#047857',
+    }),
+    makeEntry({
+      id: 'isramikraj',
+      name: 'Isra Mikraj Nabi Muhammad SAW',
+      motif: 'isramikraj',
+      priority: 1,
+      category: 'keagamaan',
+      calendarBasis: 'Hijriyah',
+      ruleLabel: '26–28 Rajab',
+      windowDays: israDays,
+      peakDateISO: israDays[1] || israDays[0] || null,
+      isEstimated: true,
+      accentColor: '#1D4ED8',
+    }),
+
+    // PRIORITY 2: Fixed National / International & HUT TIKI
+    makeEntry({
+      id: 'tritura',
+      name: 'Hari Tritura',
+      motif: 'tritura',
+      priority: 2,
+      category: 'nasional',
+      calendarBasis: 'Masehi',
+      ruleLabel: '9–11 Januari',
+      windowDays: ymdRange(1, 9, 1, 11),
+      peakDateISO: `${year}-01-10`,
+    }),
+    makeEntry({
+      id: 'darmasamudra',
+      name: 'Hari Dharma Samudera',
+      motif: 'darmasamudra',
+      priority: 2,
+      category: 'nasional',
+      calendarBasis: 'Masehi',
+      ruleLabel: '14–16 Januari',
+      windowDays: ymdRange(1, 14, 1, 16),
+      peakDateISO: `${year}-01-15`,
+    }),
+    makeEntry({
+      id: 'gizi_jan',
+      name: 'Hari Gizi Nasional (Januari)',
+      motif: 'gizi',
+      priority: 2,
+      category: 'nasional',
+      calendarBasis: 'Masehi',
+      ruleLabel: '24–26 Januari',
+      windowDays: ymdRange(1, 24, 1, 26),
+      peakDateISO: `${year}-01-25`,
+    }),
+    makeEntry({
+      id: 'pers',
+      name: 'Hari Pers Nasional',
+      motif: 'pers',
+      priority: 2,
+      category: 'nasional',
+      calendarBasis: 'Masehi',
+      ruleLabel: '8–10 Februari',
+      windowDays: ymdRange(2, 8, 2, 10),
+      peakDateISO: `${year}-02-09`,
+    }),
+    makeEntry({
+      id: 'valentine',
+      name: 'Hari Kasih Sayang (Valentine)',
+      motif: 'valentine',
+      priority: 2,
+      category: 'nasional',
+      calendarBasis: 'Masehi',
+      ruleLabel: '13–15 Februari',
+      windowDays: ymdRange(2, 13, 2, 15),
+      peakDateISO: `${year}-02-14`,
+    }),
+    makeEntry({
+      id: 'pekerja',
+      name: 'Hari Pekerja Indonesia',
+      motif: 'pekerja',
+      priority: 2,
+      category: 'nasional',
+      calendarBasis: 'Masehi',
+      ruleLabel: '19–21 Februari',
+      windowDays: ymdRange(2, 19, 2, 21),
+      peakDateISO: `${year}-02-20`,
+    }),
+    makeEntry({
+      id: 'gizi_feb',
+      name: 'Hari Gizi (28 Februari)',
+      motif: 'gizi',
+      bucketKey: 'gizi_feb',
+      priority: 2,
+      category: 'nasional',
+      calendarBasis: 'Masehi',
+      ruleLabel: '27–28/29 Februari',
+      windowDays: ymdRange(2, 27, 2, 29),
+      peakDateISO: `${year}-02-28`,
+    }),
+    makeEntry({
+      id: 'kartini',
+      name: 'Hari Kartini',
+      motif: 'kartini',
+      priority: 2,
+      category: 'nasional',
+      calendarBasis: 'Masehi',
+      ruleLabel: '20–22 April',
+      windowDays: ymdRange(4, 20, 4, 22),
+      peakDateISO: `${year}-04-21`,
+    }),
+    makeEntry({
+      id: 'buruh',
+      name: 'Hari Buruh Internasional',
+      motif: 'buruh',
+      priority: 2,
+      category: 'nasional',
+      calendarBasis: 'Masehi',
+      ruleLabel: '30 April – 2 Mei',
+      windowDays: ymdRange(4, 30, 5, 2),
+      peakDateISO: `${year}-05-01`,
+    }),
+    makeEntry({
+      id: 'buku',
+      name: 'Hari Buku Nasional',
+      motif: 'buku',
+      priority: 2,
+      category: 'nasional',
+      calendarBasis: 'Masehi',
+      ruleLabel: '16–18 Mei',
+      windowDays: ymdRange(5, 16, 5, 18),
+      peakDateISO: `${year}-05-17`,
+    }),
+    makeEntry({
+      id: 'kebangkitan',
+      name: 'Hari Kebangkitan Nasional',
+      motif: 'kebangkitan',
+      priority: 2,
+      category: 'nasional',
+      calendarBasis: 'Masehi',
+      ruleLabel: '19–21 Mei',
+      windowDays: ymdRange(5, 19, 5, 21),
+      peakDateISO: `${year}-05-20`,
+    }),
+    makeEntry({
+      id: 'lansia',
+      name: 'Hari Lanjut Usia Nasional',
+      motif: 'lansia',
+      priority: 2,
+      category: 'nasional',
+      calendarBasis: 'Masehi',
+      ruleLabel: '28–30 Mei',
+      windowDays: ymdRange(5, 28, 5, 30),
+      peakDateISO: `${year}-05-29`,
+    }),
+    makeEntry({
+      id: 'pancasila',
+      name: 'Hari Lahir Pancasila',
+      motif: 'pancasila',
+      priority: 2,
+      category: 'nasional',
+      calendarBasis: 'Masehi',
+      ruleLabel: '31 Mei – 2 Juni',
+      windowDays: ymdRange(5, 31, 6, 2),
+      peakDateISO: `${year}-06-01`,
+    }),
+    makeEntry({
+      id: 'pasarmodal',
+      name: 'Hari Pasar Modal Indonesia',
+      motif: 'pasarmodal',
+      priority: 2,
+      category: 'nasional',
+      calendarBasis: 'Masehi',
+      ruleLabel: '3–4 Juni',
+      windowDays: ymdRange(6, 3, 6, 4),
+      peakDateISO: `${year}-06-03`,
+    }),
+    makeEntry({
+      id: 'bidan',
+      name: 'Hari Bidan Nasional',
+      motif: 'bidan',
+      priority: 2,
+      category: 'nasional',
+      calendarBasis: 'Masehi',
+      ruleLabel: '23–25 Juni',
+      windowDays: ymdRange(6, 23, 6, 25),
+      peakDateISO: `${year}-06-24`,
+    }),
+    makeEntry({
+      id: 'keluarga',
+      name: 'Hari Keluarga Nasional',
+      motif: 'keluarga',
+      priority: 2,
+      category: 'nasional',
+      calendarBasis: 'Masehi',
+      ruleLabel: '28–30 Juni',
+      windowDays: ymdRange(6, 28, 6, 30),
+      peakDateISO: `${year}-06-29`,
+    }),
+    makeEntry({
+      id: 'kejaksaan',
+      name: 'Hari Bhakti Adhyaksa (Kejaksaan)',
+      motif: 'kejaksaan',
+      priority: 2,
+      category: 'nasional',
+      calendarBasis: 'Masehi',
+      ruleLabel: '21–23 Juli',
+      windowDays: ymdRange(7, 21, 7, 23),
+      peakDateISO: `${year}-07-22`,
+    }),
+    makeEntry({
+      id: 'veteran',
+      name: 'Hari Veteran Nasional',
+      motif: 'veteran',
+      priority: 2,
+      category: 'nasional',
+      calendarBasis: 'Masehi',
+      ruleLabel: '9–11 Agustus',
+      windowDays: ymdRange(8, 9, 8, 11),
+      peakDateISO: `${year}-08-10`,
+    }),
+    makeEntry({
+      id: 'pramuka',
+      name: 'Hari Pramuka',
+      motif: 'pramuka',
+      priority: 2,
+      category: 'nasional',
+      calendarBasis: 'Masehi',
+      ruleLabel: '13–15 Agustus',
+      windowDays: ymdRange(8, 13, 8, 15),
+      peakDateISO: `${year}-08-14`,
+    }),
+    makeEntry({
+      id: 'hutri',
+      name: `HUT Kemerdekaan RI ke-${riAge}`,
+      motif: 'hutri',
+      priority: 2,
+      category: 'nasional',
+      calendarBasis: 'Masehi',
+      ruleLabel: 'H-10 s/d H+10 (7–27 Agu)',
+      windowDays: ymdRange(8, 7, 8, 27),
+      peakDateISO: `${year}-08-17`,
+      accentColor: '#DC2626',
+    }),
+    makeEntry({
+      id: 'hut_tiki',
+      name: tikiTagline ? `HUT TIKI ke-${tikiAge} ("${tikiTagline}")` : `HUT TIKI Nasional ke-${tikiAge}`,
+      motif: 'hut_tiki',
+      priority: 2,
+      category: 'nasional',
+      calendarBasis: 'Masehi',
+      ruleLabel: 'H-10 s/d H+10 (22 Agu – 11 Sep)',
+      windowDays: ymdRange(8, 22, 9, 11),
+      peakDateISO: `${year}-09-01`,
+      accentColor: '#0040C0',
+    }),
+    makeEntry({
+      id: 'pmi',
+      name: 'Hari Palang Merah Indonesia (PMI)',
+      motif: 'pmi',
+      priority: 2,
+      category: 'nasional',
+      calendarBasis: 'Masehi',
+      ruleLabel: '16–18 September',
+      windowDays: ymdRange(9, 16, 9, 18),
+      peakDateISO: `${year}-09-17`,
+    }),
+    makeEntry({
+      id: 'tani',
+      name: 'Hari Tani Nasional',
+      motif: 'tani',
+      priority: 2,
+      category: 'nasional',
+      calendarBasis: 'Masehi',
+      ruleLabel: '23–25 September',
+      windowDays: ymdRange(9, 23, 9, 25),
+      peakDateISO: `${year}-09-24`,
+    }),
+    makeEntry({
+      id: 'kesaktian',
+      name: 'Hari Kesaktian Pancasila',
+      motif: 'kesaktian',
+      priority: 2,
+      category: 'nasional',
+      calendarBasis: 'Masehi',
+      ruleLabel: '30 Sep – 1 Okt',
+      windowDays: ymdRange(9, 30, 10, 1),
+      peakDateISO: `${year}-10-01`,
+    }),
+    makeEntry({
+      id: 'batik',
+      name: 'Hari Batik Nasional',
+      motif: 'batik',
+      priority: 2,
+      category: 'nasional',
+      calendarBasis: 'Masehi',
+      ruleLabel: '2–3 Oktober',
+      windowDays: ymdRange(10, 2, 10, 3),
+      peakDateISO: `${year}-10-02`,
+    }),
+    makeEntry({
+      id: 'tni',
+      name: 'Dirgahayu TNI',
+      motif: 'tni',
+      priority: 2,
+      category: 'nasional',
+      calendarBasis: 'Masehi',
+      ruleLabel: '4–6 Oktober',
+      windowDays: ymdRange(10, 4, 10, 6),
+      peakDateISO: `${year}-10-05`,
+    }),
+    makeEntry({
+      id: 'dokter',
+      name: 'Hari Dokter Indonesia',
+      motif: 'dokter',
+      priority: 2,
+      category: 'nasional',
+      calendarBasis: 'Masehi',
+      ruleLabel: '23–25 Oktober',
+      windowDays: ymdRange(10, 23, 10, 25),
+      peakDateISO: `${year}-10-24`,
+    }),
+    makeEntry({
+      id: 'sumpahpemuda',
+      name: 'Hari Sumpah Pemuda',
+      motif: 'sumpahpemuda',
+      priority: 2,
+      category: 'nasional',
+      calendarBasis: 'Masehi',
+      ruleLabel: '27–29 Oktober',
+      windowDays: ymdRange(10, 27, 10, 29),
+      peakDateISO: `${year}-10-28`,
+      accentColor: '#B91C1C',
+    }),
+    makeEntry({
+      id: 'pahlawan',
+      name: 'Hari Pahlawan',
+      motif: 'pahlawan',
+      priority: 2,
+      category: 'nasional',
+      calendarBasis: 'Masehi',
+      ruleLabel: '9–11 November',
+      windowDays: ymdRange(11, 9, 11, 11),
+      peakDateISO: `${year}-11-10`,
+      accentColor: '#9A3412',
+    }),
+    makeEntry({
+      id: 'guru',
+      name: 'Hari Guru Nasional',
+      motif: 'guru',
+      priority: 2,
+      category: 'nasional',
+      calendarBasis: 'Masehi',
+      ruleLabel: '24–26 November',
+      windowDays: ymdRange(11, 24, 11, 26),
+      peakDateISO: `${year}-11-25`,
+    }),
+    makeEntry({
+      id: 'hariibu',
+      name: 'Hari Ibu Nasional',
+      motif: 'hariibu',
+      priority: 2,
+      category: 'nasional',
+      calendarBasis: 'Masehi',
+      ruleLabel: '20–22 Desember',
+      windowDays: ymdRange(12, 20, 12, 22),
+      peakDateISO: `${year}-12-22`,
+      accentColor: '#BE185D',
+      note: 'Edisi khusus Floral Tribute dengan kartu ucapan interaktif.',
+    }),
+
+    // PRIORITY 3: Ramadhan & Nuzulul Qur'an
+    makeEntry({
+      id: 'ramadhan',
+      name: 'Bulan Suci Ramadhan',
+      motif: 'ramadhan',
+      priority: 3,
+      category: 'keagamaan',
+      calendarBasis: 'Hijriyah',
+      ruleLabel: '1–30 Ramadhan (selain 17 Ramadhan)',
+      windowDays: ramadhanWithoutNuzul,
+      peakDateISO: findDateForHijri(year, 9, 10),
+      isEstimated: true,
+      note: 'Hari yang bertabrakan dengan Imlek, Nyepi, atau Idulfitri mengikuti tema Prioritas 1.',
+      accentColor: '#065F46',
+    }),
+    makeEntry({
+      id: 'nuzul',
+      name: "Nuzulul Qur'an",
+      motif: 'nuzul',
+      bucketKey: 'nuzul',
+      priority: 3,
+      category: 'keagamaan',
+      calendarBasis: 'Hijriyah',
+      ruleLabel: '17 Ramadhan',
+      windowDays: nuzulDays,
+      peakDateISO: nuzulDays[0] || null,
+      isEstimated: true,
+      accentColor: '#047857',
+    }),
+  ];
+
+  const monthlyEntries: ThemeMonthlyScheduleEntry[] = MONTH_THEMES_CONFIG.map((cfg, idx) => {
+    const month = idx + 1;
+    const activeDays = monthActiveDays.get(month) || [];
+    const ranges = compressIsoDaysToRanges(activeDays);
+    return {
+      month,
+      monthName: MONTH_NAMES_FULL_ID[idx],
+      themeTitle: cfg.title,
+      motif: cfg.motif,
+      ranges,
+      displayRanges: formatRangesCompact(ranges),
+      totalActiveDays: activeDays.length,
+      sampleDateISO: activeDays[0] || null,
+      accentColor: cfg.palette.accent,
+    };
+  });
+
+  return {
+    year,
+    hasFixedLunarTables: Boolean(IMLEK_DATES[year] && NYEPI_DATES[year] && WAISAK_DATES[year]),
+    holidayEntries,
+    monthlyEntries,
+    timelineRuns,
+  };
+}
+
 /**
  * Returns the active major holiday theme during holiday windows.
  * Outside holiday windows, automatically returns the distinct monthly theme (Januari–Desember).
+ * When called with no argument and a local theme preview date is active, uses that preview date.
  */
-export function getActiveHolidayTheme(dateInput: Date = new Date()): HolidayTheme {
+export function getActiveHolidayTheme(dateInput?: Date): HolidayTheme {
+  if (dateInput === undefined) {
+    const previewIso = getThemePreviewDateISO();
+    if (previewIso) {
+      return evaluateHolidayTheme(parseIsoLocalDate(previewIso));
+    }
+    return evaluateHolidayTheme(new Date());
+  }
+  return evaluateHolidayTheme(dateInput);
+}
+
+function evaluateHolidayTheme(dateInput: Date): HolidayTheme {
   const year = dateInput.getFullYear();
   const month = dateInput.getMonth() + 1;
   const day = dateInput.getDate();
   const now: [number, number, number] = [year, month, day];
   const hijri = getHijriParts(dateInput);
-  const paskah = PASKAH_DATES[year];
+  const paskah = getResolvedPaskahDate(year);
   const jumatAgung = paskah ? addDaysYMD(paskah, -2) : undefined;
   const kenaikanYesus = paskah ? addDaysYMD(paskah, 39) : undefined;
 
@@ -1178,10 +2323,24 @@ export function getActiveHolidayTheme(dateInput: Date = new Date()): HolidayThem
   // Juli
   if (month === 7 && day >= 21 && day <= 23) return fromSpec('kejaksaan') ?? getMonthlyTheme(dateInput);
 
-  // Agustus
+  // Agustus (HUT TIKI Nasional H-10 s/d H+10: 22 Agu – 11 Sep; HUT RI H-10 s/d H+10: 7–27 Agu)
+  if ((month === 8 && day >= 22) || (month === 9 && day <= 11)) {
+    const tikiAge = Math.max(1, year - 1970);
+    const officialTagline = HUT_TIKI_YEARLY_THEMES[year];
+    return (
+      fromSpec('hut_tiki', {
+        titleOverride: officialTagline
+          ? `HUT TIKI ke-${tikiAge} — "${officialTagline}"`
+          : `Dirgahayu TIKI ke-${tikiAge}`,
+        badgeOverride: `1 Sep · HUT TIKI ke-${tikiAge}`,
+        chipOverride: `HUT TIKI ke-${tikiAge}`,
+        yearLabelOverride: `${tikiAge}th`,
+      }) ?? getMonthlyTheme(dateInput)
+    );
+  }
   if (month === 8 && day >= 9 && day <= 11) return fromSpec('veteran') ?? getMonthlyTheme(dateInput);
   if (month === 8 && day >= 13 && day <= 15) return fromSpec('pramuka') ?? getMonthlyTheme(dateInput);
-  if (month === 8 && day >= 16 && day <= 19) {
+  if (month === 8 && day >= 7 && day <= 27) {
     const riAge = year - 1945;
     const vIdx = getYearlyVariantIndex(year, 'hutri');
     const hutBgs = [
@@ -1242,21 +2401,7 @@ export function getActiveHolidayTheme(dateInput: Date = new Date()): HolidayThem
     };
   }
 
-  // September — 1 September HUT TIKI Nasional (berdiri 1 September 1970)!
-  if ((month === 8 && day >= 30) || (month === 9 && day <= 3)) {
-    const tikiAge = Math.max(1, year - 1970);
-    const officialTagline = HUT_TIKI_YEARLY_THEMES[year];
-    return (
-      fromSpec('hut_tiki', {
-        titleOverride: officialTagline
-          ? `HUT TIKI ke-${tikiAge} — "${officialTagline}"`
-          : `Dirgahayu TIKI ke-${tikiAge}`,
-        badgeOverride: `1 Sep · HUT TIKI ke-${tikiAge}`,
-        chipOverride: `HUT TIKI ke-${tikiAge}`,
-        yearLabelOverride: `${tikiAge}th`,
-      }) ?? getMonthlyTheme(dateInput)
-    );
-  }
+  // September — HUT TIKI Nasional (berdiri 1 Sep 1970) sudah ditangani di atas (22 Agu – 11 Sep, H-10 s/d H+10).
   if (month === 9 && day >= 16 && day <= 18) return fromSpec('pmi') ?? getMonthlyTheme(dateInput);
   if (month === 9 && day >= 23 && day <= 25) return fromSpec('tani') ?? getMonthlyTheme(dateInput);
 
@@ -1377,59 +2522,59 @@ export function getActiveHolidayTheme(dateInput: Date = new Date()): HolidayThem
   }
   if (month === 11 && day >= 24 && day <= 26) return fromSpec('guru') ?? getMonthlyTheme(dateInput);
 
-  // Desember — Hari Ibu (21–22 Des)
-  if (month === 12 && day >= 21 && day <= 22) {
+  // Desember — Hari Ibu Nasional (20–22 Des)
+  if (month === 12 && day >= 20 && day <= 22) {
     const vIdx = getYearlyVariantIndex(year, 'hariibu');
     return {
       id: `hari-ibu-${year}-v${vIdx}`,
       motif: 'hariibu',
       yearLabel: String(year),
       title: 'Selamat Hari Ibu',
-      subtitle: 'Terima kasih atas kasih sayang, doa, dan dedikasi tanpa batas para ibu hebat.',
-      badgeText: `Hari Ibu ${year}`,
-      sidebarChip: 'Hari Ibu',
+      subtitle: 'Untuk doa yang tak pernah putus, langkah kuat, dan kasih tulus tanpa batas dari setiap ibu hebat.',
+      badgeText: `Hari Ibu Nasional ${year}`,
+      sidebarChip: 'Hari Ibu · 22 Des',
       bannerBgClass: vIdx % 2 === 0
-        ? 'bg-gradient-to-r from-[#831843] via-[#BE185D] to-[#9D174D]'
-        : 'bg-gradient-to-r from-[#500724] via-[#9D174D] to-[#BE123C]',
-      bannerBorderClass: 'border-pink-200/40',
-      titleClass: 'text-pink-100',
-      subtitleClass: 'text-pink-50/95',
-      badgeClass: 'bg-white/15 text-pink-50 border border-pink-200/40',
-      accentGradientStyle: 'linear-gradient(90deg, #EC4899 0%, #FDE68A 50%, #EC4899 100%)',
-      sidebarBgClass: 'bg-gradient-to-b from-[#9D174D] via-[#831843] to-[#500724]',
+        ? 'bg-gradient-to-br from-[#4C0519] via-[#9D174D] to-[#701A75]'
+        : 'bg-gradient-to-br from-[#500724] via-[#BE123C] to-[#831843]',
+      bannerBorderClass: 'border-rose-200/45',
+      titleClass: 'text-rose-100',
+      subtitleClass: 'text-rose-50/95',
+      badgeClass: 'bg-white/15 text-rose-50 border border-rose-200/45',
+      accentGradientStyle: 'linear-gradient(90deg, #F9A8D4 0%, #FDE68A 50%, #F472B6 100%)',
+      sidebarBgClass: 'bg-gradient-to-b from-[#831843] via-[#6D1339] to-[#4C0519]',
       sidebarActiveClass:
-        'bg-gradient-to-r from-pink-200 to-rose-100 text-pink-950 font-bold shadow-md',
-      sidebarActiveIconClass: 'text-pink-900',
-      sidebarFooterClass: 'bg-[#500724]/80 border-pink-200/20',
-      sidebarSubtextClass: 'text-pink-100/85',
+        'bg-gradient-to-r from-rose-100 to-amber-50 text-rose-950 font-bold shadow-md',
+      sidebarActiveIconClass: 'text-rose-900',
+      sidebarFooterClass: 'bg-[#4C0519]/85 border-rose-200/20',
+      sidebarSubtextClass: 'text-rose-100/85',
       loginHeroOverlayClass:
-        'bg-gradient-to-t from-[#500724]/92 via-[#9D174D]/70 to-[#BE185D]/40',
-      loginCardBorderClass: 'ring-1 ring-pink-200/70',
-      loginTabActiveClass: 'bg-[#BE185D] text-white',
+        'bg-gradient-to-t from-[#4C0519]/92 via-[#831843]/72 to-[#9D174D]/42',
+      loginCardBorderClass: 'ring-1 ring-rose-200/70',
+      loginTabActiveClass: 'bg-[#9D174D] text-white',
       palette: {
         primary: '#FBCFE8',
         secondary: '#FDE68A',
         tertiary: '#F472B6',
-        light: '#FFFFFF',
+        light: '#FFFBEB',
         accent: '#BE185D',
       },
       isHoliday: true,
       variantIndex: vIdx,
-      editionTag: `Edisi ${year}`,
+      editionTag: `Floral Tribute ${year}`,
       routeCopy: buildGenericRouteCopy(
         'Selamat Hari Ibu',
-        'Hari Ibu',
+        'Hari Ibu Nasional',
         [
-          'bg-gradient-to-r from-[#831843] via-[#BE185D] to-[#9D174D]',
-          'bg-gradient-to-r from-[#9D174D] via-[#DB2777] to-[#831843]',
-          'bg-gradient-to-r from-[#500724] via-[#831843] to-[#9D174D]',
-          'bg-gradient-to-r from-[#BE185D] via-[#9D174D] to-[#500724]',
-          'bg-gradient-to-r from-[#500724] via-[#9D174D] to-[#831843]',
-          'bg-gradient-to-r from-[#9D174D] via-[#BE185D] to-[#500724]',
-          'bg-gradient-to-r from-[#831843] via-[#BE185D] to-[#4C0519]',
+          'bg-gradient-to-br from-[#4C0519] via-[#9D174D] to-[#701A75]',
+          'bg-gradient-to-br from-[#500724] via-[#BE185D] to-[#831843]',
+          'bg-gradient-to-br from-[#701A75] via-[#9D174D] to-[#4C0519]',
+          'bg-gradient-to-br from-[#831843] via-[#BE123C] to-[#500724]',
+          'bg-gradient-to-br from-[#4C0519] via-[#831843] to-[#9D174D]',
+          'bg-gradient-to-br from-[#9D174D] via-[#701A75] to-[#4C0519]',
+          'bg-gradient-to-br from-[#500724] via-[#9D174D] to-[#BE185D]',
         ],
-        'border-pink-200/40',
-        'Penghargaan setinggi-tingginya untuk cinta & kekuatan para ibu.'
+        'border-rose-200/45',
+        'Apresiasi setinggi-tingginya untuk cinta, ketangguhan, dan doa para ibu.'
       ),
     };
   }

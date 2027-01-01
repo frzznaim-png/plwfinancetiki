@@ -13,7 +13,7 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from './firebase';
+import { auth, db, handleFirestoreError, OperationType } from './firebase';
 import type {
   AppConfigMeta,
   AppSessionUser,
@@ -35,6 +35,10 @@ import type {
   UserProfile,
   UserRole,
   UserWithPrivate,
+  VaultBucket,
+  VaultDirection,
+  VaultEntry,
+  VaultEntrySource,
 } from '../types/finance';
 import {
   DEBT_DAILY_TX_PREFIX,
@@ -156,20 +160,26 @@ function isPermissionDeniedError(error: unknown): boolean {
 function buildOptionalCorpFields(payload: TransactionInputPayload): Record<string, string | number> {
   const out: Record<string, string | number> = {};
   if (payload.companyId !== undefined) {
-    const raw = payload.companyId.trim();
-    out.companyId = raw ? raw.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128) : '';
+    const raw = payload.companyId.trim().replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+    if (raw) {
+      out.companyId = raw;
+    }
   }
   if (payload.resi !== undefined) {
-    out.resi = payload.resi.trim().slice(0, 60);
+    const v = payload.resi.trim().slice(0, 60);
+    if (v) out.resi = v;
   }
   if (payload.recipient !== undefined) {
-    out.recipient = payload.recipient.trim().slice(0, 160);
+    const v = payload.recipient.trim().slice(0, 160);
+    if (v) out.recipient = v;
   }
   if (payload.destination !== undefined) {
-    out.destination = payload.destination.trim().toUpperCase().slice(0, 40);
+    const v = payload.destination.trim().toUpperCase().slice(0, 40);
+    if (v) out.destination = v;
   }
   if (payload.serviceType !== undefined) {
-    out.serviceType = payload.serviceType.trim().toUpperCase().slice(0, 30);
+    const v = payload.serviceType.trim().toUpperCase().slice(0, 30);
+    if (v) out.serviceType = v;
   }
   if (payload.weightKg !== undefined && Number.isFinite(payload.weightKg)) {
     out.weightKg = Math.max(0, Math.min(100000, Number(payload.weightKg)));
@@ -400,9 +410,10 @@ export async function createTransaction(
     packing: payload.packing,
     insurance: payload.insurance,
   });
+  const actorUid = auth.currentUser?.uid || userUid;
   const path = `transactions/${id}`;
   const pm = safePaymentMethod(payload.paymentMethod);
-  const docPayload = {
+  const basePayload = {
     id,
     menuId: payload.menuId,
     type: payload.type,
@@ -413,33 +424,51 @@ export async function createTransaction(
     category: payload.category.trim().slice(0, 80),
     description: payload.description.trim().slice(0, 240),
     amount: Math.max(1, Math.min(999_999_999_999, Math.round(payload.amount))),
-    branch: payload.branch.trim().slice(0, 80),
+    branch: (payload.branch.trim() || 'Agen Utama Kota Palu').slice(0, 80),
     paymentMethod: pm,
     status,
     notes: packedNotes,
-    ...corpFields,
-    createdBy: userUid,
+    createdBy: actorUid,
     createdByName: (userName || 'Karyawan TIKI').trim().slice(0, 100),
-    updatedBy: userUid,
-    updatedByName: (userName || 'Karyawan TIKI').trim().slice(0, 100),
-    ...getTzFields(),
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
+  };
+  const docPayload = {
+    ...basePayload,
+    ...corpFields,
+    updatedBy: actorUid,
+    updatedByName: (userName || 'Karyawan TIKI').trim().slice(0, 100),
+    ...getTzFields(),
   };
   try {
     await setDoc(doc(db, 'transactions', id), docPayload);
     return id;
   } catch (error) {
-    if (isPermissionDeniedError(error) && pm === 'COD (Bayar di Tujuan)') {
-      try {
-        await setDoc(doc(db, 'transactions', id), {
-          ...docPayload,
-          paymentMethod: 'Tunai / Kas' as PaymentMethod,
-        });
-        return id;
-      } catch (retryErr) {
-        handleFirestoreError(retryErr, OperationType.CREATE, path);
+    if (isPermissionDeniedError(error)) {
+      const safeStatus: TransactionStatus =
+        docPayload.status === 'terverifikasi' ? 'tercatat' : docPayload.status;
+      const fallbackPm: PaymentMethod =
+        pm === 'COD (Bayar di Tujuan)' || pm === 'Tempo Korporat' ? 'Tunai / Kas' : pm;
+
+      const candidates: Array<Record<string, unknown>> = [
+        // 1. Strip tz fields & downgrade terverifikasi if needed (keeps all corporate fields & paymentMethod)
+        { ...basePayload, ...corpFields, status: safeStatus },
+        // 2. Same as #1, fallback paymentMethod to Tunai / Kas (piutang remains excluded by category + pending status)
+        { ...basePayload, ...corpFields, status: safeStatus, paymentMethod: fallbackPm },
+        // 3. Minimal payload without optional corporate metadata (full compatibility with legacy rules)
+        { ...basePayload, status: safeStatus, paymentMethod: fallbackPm },
+      ];
+
+      let lastErr: unknown = error;
+      for (const candidate of candidates) {
+        try {
+          await setDoc(doc(db, 'transactions', id), candidate);
+          return id;
+        } catch (retryErr) {
+          lastErr = retryErr;
+        }
       }
+      handleFirestoreError(lastErr, OperationType.CREATE, path);
     }
     handleFirestoreError(error, OperationType.CREATE, path);
   }
@@ -454,10 +483,11 @@ export async function updateTransaction(
 ): Promise<void> {
   const [y, m] = payload.date.split('-').map(Number);
   const path = `transactions/${txId}`;
+  const actorUid = auth.currentUser?.uid || editorUid;
   const auditFields =
-    editorUid
+    actorUid
       ? {
-          updatedBy: editorUid,
+          updatedBy: actorUid,
           updatedByName: (editorName || 'Pegawai TIKI').trim().slice(0, 100),
         }
       : {};
@@ -470,57 +500,55 @@ export async function updateTransaction(
     insurance: payload.insurance,
   });
   const pm = safePaymentMethod(payload.paymentMethod);
+  const coreUpdateBody = {
+    type: payload.type,
+    date: payload.date,
+    year: y,
+    month: m,
+    referenceNo: payload.referenceNo.trim().slice(0, 60),
+    category: payload.category.trim().slice(0, 80),
+    description: payload.description.trim().slice(0, 240),
+    amount: Math.max(1, Math.min(999_999_999_999, Math.round(payload.amount))),
+    branch: (payload.branch.trim() || 'Agen Utama Kota Palu').slice(0, 80),
+    paymentMethod: pm,
+    status: (payload.status === 'terverifikasi' ? 'tercatat' : payload.status) as TransactionStatus,
+    notes: packedNotes,
+    updatedAt: serverTimestamp(),
+  };
+  const staffUpdateBody = {
+    ...coreUpdateBody,
+    ...corpFields,
+    ...auditFields,
+    ...getTzFields(),
+  };
   const updateBody = isAdmin
     ? {
         menuId: payload.menuId,
-        type: payload.type,
-        date: payload.date,
-        year: y,
-        month: m,
-        referenceNo: payload.referenceNo.trim().slice(0, 60),
-        category: payload.category.trim().slice(0, 80),
-        description: payload.description.trim().slice(0, 240),
-        amount: Math.max(1, Math.min(999_999_999_999, Math.round(payload.amount))),
-        branch: payload.branch.trim().slice(0, 80),
-        paymentMethod: pm,
+        ...staffUpdateBody,
         status: payload.status,
-        notes: packedNotes,
-        ...corpFields,
-        ...auditFields,
-        ...getTzFields(),
-        updatedAt: serverTimestamp(),
       }
-    : {
-        type: payload.type,
-        date: payload.date,
-        year: y,
-        month: m,
-        referenceNo: payload.referenceNo.trim().slice(0, 60),
-        category: payload.category.trim().slice(0, 80),
-        description: payload.description.trim().slice(0, 240),
-        amount: Math.max(1, Math.min(999_999_999_999, Math.round(payload.amount))),
-        branch: payload.branch.trim().slice(0, 80),
-        paymentMethod: pm,
-        status: (payload.status === 'terverifikasi' ? 'tercatat' : payload.status) as TransactionStatus,
-        notes: packedNotes,
-        ...corpFields,
-        ...auditFields,
-        ...getTzFields(),
-        updatedAt: serverTimestamp(),
-      };
+    : staffUpdateBody;
   try {
     await updateDoc(doc(db, 'transactions', txId), updateBody);
   } catch (error) {
-    if (isPermissionDeniedError(error) && pm === 'COD (Bayar di Tujuan)') {
-      try {
-        await updateDoc(doc(db, 'transactions', txId), {
-          ...updateBody,
-          paymentMethod: 'Tunai / Kas' as PaymentMethod,
-        });
-        return;
-      } catch (retryErr) {
-        handleFirestoreError(retryErr, OperationType.UPDATE, path);
+    if (isPermissionDeniedError(error)) {
+      const fallbackPm: PaymentMethod =
+        pm === 'COD (Bayar di Tujuan)' || pm === 'Tempo Korporat' ? 'Tunai / Kas' : pm;
+      const candidates: Array<Record<string, unknown>> = [
+        { ...coreUpdateBody, ...corpFields },
+        { ...coreUpdateBody, ...corpFields, paymentMethod: fallbackPm },
+        { ...coreUpdateBody, paymentMethod: fallbackPm },
+      ];
+      let lastErr: unknown = error;
+      for (const candidate of candidates) {
+        try {
+          await updateDoc(doc(db, 'transactions', txId), candidate);
+          return;
+        } catch (retryErr) {
+          lastErr = retryErr;
+        }
       }
+      handleFirestoreError(lastErr, OperationType.UPDATE, path);
     }
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -550,15 +578,22 @@ export async function updateTransactionStatus(
   try {
     await updateDoc(doc(db, 'transactions', txId), body);
   } catch (error) {
-    if (isPermissionDeniedError(error) && safePm === 'COD (Bayar di Tujuan)') {
-      try {
-        await updateDoc(doc(db, 'transactions', txId), {
-          ...body,
-          paymentMethod: 'Tunai / Kas' as PaymentMethod,
-        });
-        return;
-      } catch (retryErr) {
-        handleFirestoreError(retryErr, OperationType.UPDATE, path);
+    if (isPermissionDeniedError(error)) {
+      if (safePm === 'COD (Bayar di Tujuan)') {
+        try {
+          await updateDoc(doc(db, 'transactions', txId), {
+            ...body,
+            paymentMethod: 'Tunai / Kas' as PaymentMethod,
+          });
+          return;
+        } catch {
+          // Fall through to clearer error below
+        }
+      }
+      if (status === 'terverifikasi') {
+        throw new Error(
+          'Akun Google yang sedang terhubung belum memiliki izin Admin Cloud Firestore untuk memverifikasi/melunasi transaksi. Hubungkan akun Google Admin atau minta Admin memberikan akses Admin Cloud.'
+        );
       }
     }
     handleFirestoreError(error, OperationType.UPDATE, path);
@@ -670,6 +705,7 @@ export async function createCorporateCompany(
   const slug = slugify(cleanName).slice(0, 48) || 'company';
   const id = sanitizeId(`corp_${slug}_${Date.now().toString(36)}`);
   const path = `corporateCompanies/${id}`;
+  const actorUid = auth.currentUser?.uid || createdByUid;
   const docData = {
     id,
     name: cleanName,
@@ -679,7 +715,7 @@ export async function createCorporateCompany(
     phone: (payload.phone.trim() || '-').slice(0, 40),
     contractNo: (payload.contractNo.trim() || '-').slice(0, 80),
     defaultDiscRate: payload.defaultDiscRate,
-    createdBy: createdByUid,
+    createdBy: actorUid,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
@@ -694,7 +730,7 @@ export async function createCorporateCompany(
       phone: docData.phone,
       contractNo: docData.contractNo,
       defaultDiscRate: docData.defaultDiscRate,
-      createdBy: createdByUid,
+      createdBy: actorUid,
     };
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
@@ -735,6 +771,7 @@ export interface SharedListsData {
   customDailyCategories: string[];
   customKhususCategories: string[];
   customSubAgens: string[];
+  customVaultCategories: string[];
 }
 
 async function readSharedLists(
@@ -748,6 +785,7 @@ async function readSharedLists(
         customDailyCategories: [],
         customKhususCategories: [],
         customSubAgens: [],
+        customVaultCategories: [],
       },
     };
   }
@@ -763,6 +801,9 @@ async function readSharedLists(
         : [],
       customSubAgens: Array.isArray(raw.customSubAgens)
         ? raw.customSubAgens.filter((s): s is string => typeof s === 'string')
+        : [],
+      customVaultCategories: Array.isArray(raw.customVaultCategories)
+        ? raw.customVaultCategories.filter((c): c is string => typeof c === 'string')
         : [],
     },
   };
@@ -783,10 +824,13 @@ export async function addCustomCategoryInFirestore(
     const current = data[key];
     const alreadyExists = current.some((c) => c.toLowerCase() === clean.toLowerCase());
     const nextList = alreadyExists ? current : [...current, clean].slice(0, 50);
-    const payload = {
+    const payload: Record<string, unknown> = {
       customDailyCategories: scope === 'daily' ? nextList : data.customDailyCategories,
       customKhususCategories: scope === 'khusus' ? nextList : data.customKhususCategories,
       customSubAgens: data.customSubAgens,
+      ...(data.customVaultCategories.length > 0
+        ? { customVaultCategories: data.customVaultCategories }
+        : {}),
       updatedBy: userUid,
       updatedAt: serverTimestamp(),
     };
@@ -819,6 +863,9 @@ export async function deleteCustomCategoryInFirestore(
         customDailyCategories: scope === 'daily' ? nextList : data.customDailyCategories,
         customKhususCategories: scope === 'khusus' ? nextList : data.customKhususCategories,
         customSubAgens: data.customSubAgens,
+        ...(data.customVaultCategories.length > 0
+          ? { customVaultCategories: data.customVaultCategories }
+          : {}),
         updatedBy: userUid,
         updatedAt: serverTimestamp(),
       });
@@ -845,10 +892,13 @@ export async function addCustomSubAgenInFirestore(
     const nextList = alreadyExists
       ? data.customSubAgens
       : [...data.customSubAgens, clean].slice(0, 50);
-    const payload = {
+    const payload: Record<string, unknown> = {
       customDailyCategories: data.customDailyCategories,
       customKhususCategories: data.customKhususCategories,
       customSubAgens: nextList,
+      ...(data.customVaultCategories.length > 0
+        ? { customVaultCategories: data.customVaultCategories }
+        : {}),
       updatedBy: userUid,
       updatedAt: serverTimestamp(),
     };
@@ -873,10 +923,13 @@ export async function deleteCustomSubAgenInFirestore(
   try {
     const { exists, data } = await readSharedLists(ref);
     const nextList = data.customSubAgens.filter((s) => s.toLowerCase() !== target);
-    const payload = {
+    const payload: Record<string, unknown> = {
       customDailyCategories: data.customDailyCategories,
       customKhususCategories: data.customKhususCategories,
       customSubAgens: nextList,
+      ...(data.customVaultCategories.length > 0
+        ? { customVaultCategories: data.customVaultCategories }
+        : {}),
       updatedBy: userUid,
       updatedAt: serverTimestamp(),
     };
@@ -888,6 +941,289 @@ export async function deleteCustomSubAgenInFirestore(
     return nextList;
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function addCustomVaultCategoryInFirestore(
+  name: string,
+  userUid: string
+): Promise<string[]> {
+  const clean = name.trim().slice(0, 60);
+  if (!clean) throw new Error('Nama kategori brankas tidak boleh kosong.');
+  const path = 'sharedMeta/lists';
+  const ref = doc(db, 'sharedMeta', 'lists');
+  try {
+    const { exists, data } = await readSharedLists(ref);
+    const alreadyExists = data.customVaultCategories.some(
+      (c) => c.toLowerCase() === clean.toLowerCase()
+    );
+    const nextList = alreadyExists
+      ? data.customVaultCategories
+      : [...data.customVaultCategories, clean].slice(0, 50);
+    const payload = {
+      customDailyCategories: data.customDailyCategories,
+      customKhususCategories: data.customKhususCategories,
+      customSubAgens: data.customSubAgens,
+      customVaultCategories: nextList,
+      updatedBy: userUid,
+      updatedAt: serverTimestamp(),
+    };
+    if (exists) {
+      await updateDoc(ref, payload);
+    } else {
+      await setDoc(ref, payload);
+    }
+    return nextList;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteCustomVaultCategoryInFirestore(
+  name: string,
+  userUid: string
+): Promise<string[]> {
+  const target = name.trim().toLowerCase();
+  const path = 'sharedMeta/lists';
+  const ref = doc(db, 'sharedMeta', 'lists');
+  try {
+    const { exists, data } = await readSharedLists(ref);
+    const nextList = data.customVaultCategories.filter((c) => c.toLowerCase() !== target);
+    const payload = {
+      customDailyCategories: data.customDailyCategories,
+      customKhususCategories: data.customKhususCategories,
+      customSubAgens: data.customSubAgens,
+      customVaultCategories: nextList,
+      updatedBy: userUid,
+      updatedAt: serverTimestamp(),
+    };
+    if (exists) {
+      await updateDoc(ref, payload);
+    } else {
+      await setDoc(ref, payload);
+    }
+    return nextList;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export function hydrateFirestoreVaultEntry(id: string, raw: Record<string, unknown>): VaultEntry {
+  const bucketRaw = String(raw.bucket || 'lainnya');
+  const bucket: VaultBucket =
+    bucketRaw === 'tunai_penjualan' || bucketRaw === 'sedekah' ? bucketRaw : 'lainnya';
+  const direction: VaultDirection = raw.direction === 'keluar' ? 'keluar' : 'masuk';
+  const sourceRaw = String(raw.source || 'manual');
+  const source: VaultEntrySource =
+    sourceRaw === 'pinjaman' || sourceRaw === 'bayar_pinjaman' || sourceRaw === 'setoran_harian'
+      ? sourceRaw
+      : 'manual';
+  const date = String(raw.date || '');
+  const parts = date.split('-').map(Number);
+  return {
+    id: String(raw.id || id),
+    bucket,
+    category: String(raw.category || ''),
+    direction,
+    amount: Math.max(0, Math.round(Number(raw.amount || 0))),
+    date,
+    year: Number(raw.year || parts[0] || new Date().getFullYear()),
+    month: Number(raw.month || parts[1] || 1),
+    description: String(raw.description || ''),
+    notes: String(raw.notes || ''),
+    source,
+    linkedDebtId:
+      typeof raw.linkedDebtId === 'string' && raw.linkedDebtId ? raw.linkedDebtId : undefined,
+    linkedPaymentId:
+      typeof raw.linkedPaymentId === 'string' && raw.linkedPaymentId
+        ? raw.linkedPaymentId
+        : undefined,
+    createdBy: String(raw.createdBy || ''),
+    createdByName: String(raw.createdByName || ''),
+    createdAtMs: toEpochMs(raw.createdAt),
+    updatedBy: typeof raw.updatedBy === 'string' ? raw.updatedBy : undefined,
+    updatedByName: typeof raw.updatedByName === 'string' ? raw.updatedByName : undefined,
+    updatedAtMs: toEpochMs(raw.updatedAt),
+    updatedTz: typeof raw.updatedTz === 'string' ? raw.updatedTz : undefined,
+    updatedTzId: typeof raw.updatedTzId === 'string' ? raw.updatedTzId : undefined,
+  };
+}
+
+export interface CreateVaultEntryFirestorePayload {
+  bucket: VaultBucket;
+  category?: string;
+  direction: VaultDirection;
+  amount: number;
+  date: string;
+  description: string;
+  notes?: string;
+  source?: VaultEntrySource;
+  linkedDebtId?: string;
+  linkedPaymentId?: string;
+}
+
+export async function createVaultEntryInFirestore(
+  payload: CreateVaultEntryFirestorePayload,
+  userUid: string,
+  userName: string
+): Promise<VaultEntry> {
+  const bucket: VaultBucket =
+    payload.bucket === 'tunai_penjualan' || payload.bucket === 'sedekah'
+      ? payload.bucket
+      : 'lainnya';
+  const defaultCat =
+    bucket === 'tunai_penjualan'
+      ? 'Tunai Penjualan'
+      : bucket === 'sedekah'
+        ? 'Sedekah'
+        : 'Uang Lainnya';
+  const category = (payload.category || defaultCat).trim().slice(0, 60) || defaultCat;
+  const direction: VaultDirection = payload.direction === 'keluar' ? 'keluar' : 'masuk';
+  const amount = Math.max(1, Math.min(999_999_999_999, Math.round(payload.amount)));
+  const date = payload.date;
+  const [y, m] = date.split('-').map(Number);
+  const description = (payload.description || '').trim().slice(0, 240) || category;
+  const notes = (payload.notes || '').trim().slice(0, 300);
+  const source: VaultEntrySource = payload.source || 'manual';
+  const id = sanitizeId(`vault_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`);
+  const tz = getTzFields();
+  const safeName = (userName || 'Pegawai TIKI').trim().slice(0, 100);
+  const docData: Record<string, unknown> = {
+    id,
+    bucket,
+    category,
+    direction,
+    amount,
+    date,
+    year: y,
+    month: m,
+    description,
+    notes,
+    source,
+    ...(payload.linkedDebtId ? { linkedDebtId: payload.linkedDebtId } : {}),
+    ...(payload.linkedPaymentId ? { linkedPaymentId: payload.linkedPaymentId } : {}),
+    createdBy: userUid,
+    createdByName: safeName,
+    updatedBy: userUid,
+    updatedByName: safeName,
+    ...tz,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  try {
+    await setDoc(doc(db, 'vaultEntries', id), docData);
+    return {
+      id,
+      bucket,
+      category,
+      direction,
+      amount,
+      date,
+      year: y,
+      month: m,
+      description,
+      notes,
+      source,
+      linkedDebtId: payload.linkedDebtId,
+      linkedPaymentId: payload.linkedPaymentId,
+      createdBy: userUid,
+      createdByName: safeName,
+      createdAtMs: Date.now(),
+      updatedBy: userUid,
+      updatedByName: safeName,
+      updatedAtMs: Date.now(),
+      ...tz,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `vaultEntries/${id}`);
+  }
+}
+
+export async function updateVaultEntryInFirestore(
+  id: string,
+  payload: Partial<CreateVaultEntryFirestorePayload>,
+  userUid: string,
+  userName: string
+): Promise<void> {
+  const safeId = sanitizeId(id);
+  const tz = getTzFields();
+  const safeName = (userName || 'Pegawai TIKI').trim().slice(0, 100);
+  const updates: Record<string, unknown> = {
+    updatedBy: userUid,
+    updatedByName: safeName,
+    ...tz,
+    updatedAt: serverTimestamp(),
+  };
+  if (payload.bucket) {
+    updates.bucket =
+      payload.bucket === 'tunai_penjualan' || payload.bucket === 'sedekah'
+        ? payload.bucket
+        : 'lainnya';
+  }
+  if (payload.category !== undefined) {
+    updates.category = payload.category.trim().slice(0, 60) || 'Uang Lainnya';
+  }
+  if (payload.direction) {
+    updates.direction = payload.direction === 'keluar' ? 'keluar' : 'masuk';
+  }
+  if (payload.amount !== undefined) {
+    updates.amount = Math.max(1, Math.min(999_999_999_999, Math.round(payload.amount)));
+  }
+  if (payload.date) {
+    const [y, m] = payload.date.split('-').map(Number);
+    updates.date = payload.date;
+    updates.year = y;
+    updates.month = m;
+  }
+  if (payload.description !== undefined) {
+    updates.description = payload.description.trim().slice(0, 240);
+  }
+  if (payload.notes !== undefined) {
+    updates.notes = payload.notes.trim().slice(0, 300);
+  }
+  try {
+    await updateDoc(doc(db, 'vaultEntries', safeId), updates);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `vaultEntries/${safeId}`);
+  }
+}
+
+export async function deleteVaultEntryInFirestore(id: string): Promise<void> {
+  const safeId = sanitizeId(id);
+  try {
+    await deleteDoc(doc(db, 'vaultEntries', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `vaultEntries/${safeId}`);
+  }
+}
+
+export async function deleteVaultEntriesByDebtInFirestore(
+  debtId: string,
+  paymentId?: string
+): Promise<string[]> {
+  try {
+    const q = query(collection(db, 'vaultEntries'), where('linkedDebtId', '==', debtId));
+    const snap = await getDocs(q);
+    const removed: string[] = [];
+    const batch = writeBatch(db);
+    snap.docs.forEach((d) => {
+      const data = d.data() as Record<string, unknown>;
+      if (paymentId) {
+        if (data.linkedPaymentId === paymentId) {
+          batch.delete(d.ref);
+          removed.push(d.id);
+        }
+      } else {
+        batch.delete(d.ref);
+        removed.push(d.id);
+      }
+    });
+    if (removed.length > 0) {
+      await batch.commit();
+    }
+    return removed;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `vaultEntries[debt:${debtId}]`);
   }
 }
 
@@ -937,6 +1273,18 @@ export function hydrateFirestoreDebt(id: string, raw: Record<string, unknown>): 
     updatedAtMs: toEpochMs(raw.updatedAt),
     updatedTz: typeof raw.updatedTz === 'string' ? raw.updatedTz : undefined,
     updatedTzId: typeof raw.updatedTzId === 'string' ? raw.updatedTzId : undefined,
+    vaultSourceBucket:
+      raw.vaultSourceBucket === 'tunai_penjualan' ||
+      raw.vaultSourceBucket === 'sedekah' ||
+      raw.vaultSourceBucket === 'lainnya'
+        ? raw.vaultSourceBucket
+        : undefined,
+    vaultSourceCategory:
+      typeof raw.vaultSourceCategory === 'string' && raw.vaultSourceCategory
+        ? raw.vaultSourceCategory
+        : undefined,
+    vaultEntryId:
+      typeof raw.vaultEntryId === 'string' && raw.vaultEntryId ? raw.vaultEntryId : undefined,
   };
 }
 
@@ -947,6 +1295,8 @@ export interface CreateDebtFirestorePayload {
   borrowDate: string;
   paymentMethod: string;
   notes?: string;
+  vaultSourceBucket?: VaultBucket;
+  vaultSourceCategory?: string;
 }
 
 export async function createDebtInFirestore(
@@ -1006,6 +1356,12 @@ export async function createDebtInFirestore(
     notes,
     borrowTxId,
     payments: [],
+    ...(payload.vaultSourceBucket
+      ? {
+          vaultSourceBucket: payload.vaultSourceBucket,
+          vaultSourceCategory: (payload.vaultSourceCategory || '').trim().slice(0, 60),
+        }
+      : {}),
     createdBy: userUid,
     createdByName: safeName,
     updatedBy: userUid,
@@ -1778,56 +2134,69 @@ export async function restoreTrashItemInFirestore(
     restoredTzId: tz.updatedTzId,
   };
 
-  const batch = writeBatch(db);
-  if (item.entityType === 'debt') {
-    const snap = item.snapshot || {};
-    const debtId = sanitizeId(item.entityId || String(snap.id || ''));
-    const debtDoc: Record<string, unknown> = {
-      id: debtId,
-      scope: snap.scope === 'khusus' ? 'khusus' : 'daily',
-      lenderName: String(snap.lenderName || item.title || 'Pinjaman').slice(0, 120),
-      amount: Math.max(1, Math.min(999_999_999_999, Math.round(Number(snap.amount || item.amount || 1)))),
-      borrowDate: String(snap.borrowDate || item.dateISO || '').slice(0, 10),
-      paymentMethod: safePaymentMethod(typeof snap.paymentMethod === 'string' ? snap.paymentMethod : undefined),
-      status:
-        snap.status === 'sudah_terbayar' || snap.status === 'sebagian'
-          ? snap.status
-          : 'belum_terbayar',
-      notes: String(snap.notes || '').slice(0, 300),
-      borrowTxId: sanitizeId(String(snap.borrowTxId || `${DEBT_DAILY_TX_PREFIX}${debtId}`)),
-      payments: Array.isArray(snap.payments) ? snap.payments : [],
-      createdBy: sanitizeId(String(snap.createdBy || userUid)),
-      createdByName: String(snap.createdByName || safeName).slice(0, 100),
+  const runRestoreBatch = async (downgradeVerified: boolean): Promise<void> => {
+    const batch = writeBatch(db);
+    if (item.entityType === 'debt') {
+      const snap = item.snapshot || {};
+      const debtId = sanitizeId(item.entityId || String(snap.id || ''));
+      const debtDoc: Record<string, unknown> = {
+        id: debtId,
+        scope: snap.scope === 'khusus' ? 'khusus' : 'daily',
+        lenderName: String(snap.lenderName || item.title || 'Pinjaman').slice(0, 120),
+        amount: Math.max(1, Math.min(999_999_999_999, Math.round(Number(snap.amount || item.amount || 1)))),
+        borrowDate: String(snap.borrowDate || item.dateISO || '').slice(0, 10),
+        paymentMethod: safePaymentMethod(typeof snap.paymentMethod === 'string' ? snap.paymentMethod : undefined),
+        status:
+          snap.status === 'sudah_terbayar' || snap.status === 'sebagian'
+            ? snap.status
+            : 'belum_terbayar',
+        notes: String(snap.notes || '').slice(0, 300),
+        borrowTxId: sanitizeId(String(snap.borrowTxId || `${DEBT_DAILY_TX_PREFIX}${debtId}`)),
+        payments: Array.isArray(snap.payments) ? snap.payments : [],
+        createdBy: sanitizeId(String(snap.createdBy || userUid)),
+        createdByName: String(snap.createdByName || safeName).slice(0, 100),
+        ...restoreAudit,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      if (typeof snap.repayTxId === 'string' && snap.repayTxId) {
+        debtDoc.repayTxId = sanitizeId(snap.repayTxId);
+      }
+      if (typeof snap.paidDate === 'string' && snap.paidDate) {
+        debtDoc.paidDate = snap.paidDate.slice(0, 10);
+      }
+      batch.set(doc(db, 'debts', debtId), debtDoc);
+
+      for (const rSnap of item.relatedSnapshots || []) {
+        const rTx = sanitizeRestoredTxDoc(rSnap, restoreAudit);
+        if (downgradeVerified && rTx.status === 'terverifikasi') rTx.status = 'tercatat';
+        batch.set(doc(db, 'transactions', String(rTx.id)), rTx);
+      }
+    } else {
+      const txDoc = sanitizeRestoredTxDoc(item.snapshot || {}, restoreAudit);
+      if (downgradeVerified && txDoc.status === 'terverifikasi') txDoc.status = 'tercatat';
+      batch.set(doc(db, 'transactions', String(txDoc.id)), txDoc);
+    }
+
+    batch.update(doc(db, 'trashItems', item.id), {
       ...restoreAudit,
-      createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
-    };
-    if (typeof snap.repayTxId === 'string' && snap.repayTxId) {
-      debtDoc.repayTxId = sanitizeId(snap.repayTxId);
-    }
-    if (typeof snap.paidDate === 'string' && snap.paidDate) {
-      debtDoc.paidDate = snap.paidDate.slice(0, 10);
-    }
-    batch.set(doc(db, 'debts', debtId), debtDoc);
-
-    for (const rSnap of item.relatedSnapshots || []) {
-      const rTx = sanitizeRestoredTxDoc(rSnap, restoreAudit);
-      batch.set(doc(db, 'transactions', String(rTx.id)), rTx);
-    }
-  } else {
-    const txDoc = sanitizeRestoredTxDoc(item.snapshot || {}, restoreAudit);
-    batch.set(doc(db, 'transactions', String(txDoc.id)), txDoc);
-  }
-
-  batch.update(doc(db, 'trashItems', item.id), {
-    ...restoreAudit,
-    updatedAt: serverTimestamp(),
-  });
+    });
+    await batch.commit();
+  };
 
   try {
-    await batch.commit();
+    await runRestoreBatch(false);
     return { ...item, ...restoreAudit };
   } catch (error) {
+    if (isPermissionDeniedError(error)) {
+      try {
+        await runRestoreBatch(true);
+        return { ...item, ...restoreAudit };
+      } catch (retryErr) {
+        handleFirestoreError(retryErr, OperationType.WRITE, `trashItems/${item.id}`);
+      }
+    }
     handleFirestoreError(error, OperationType.WRITE, `trashItems/${item.id}`);
   }
 }

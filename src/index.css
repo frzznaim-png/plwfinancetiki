@@ -1522,6 +1522,431 @@
 .tiki-gala-mascot-float { animation: tiki-gala-mascot-float-kf 4.4s ease-in-out infinite; }
 .tiki-gala-corner-in { animation: tiki-gala-corner-kf 0.9s cubic-bezier(0.22, 1, 0.36, 1) 0.15s both; }
 
+/* Archetype-specific mascot stage motions (compositor-only: transform & opacity) */
+@keyframes tiki-peek-pop-kf {
+  0%, 100% { transform: translateX(-2px) translateY(0) rotate(-3deg); }
+  50% { transform: translateX(3px) translateY(-4px) rotate(2deg); }
+}
+@keyframes tiki-overhang-sway-kf {
+  0%, 100% { transform: translateY(0) rotate(3deg); }
+  50% { transform: translateY(-6px) rotate(-2deg); }
+}
+@keyframes tiki-diagonal-glide-kf {
+  0%, 100% { transform: translate3d(0, 2px, 0) rotate(-4deg); }
+  50% { transform: translate3d(-8px, -6px, 0) rotate(3deg); }
+}
+@keyframes tiki-gentle-breathe-kf {
+  0%, 100% { transform: translateY(0) scale(1); }
+  50% { transform: translateY(-3px) scale(1.03); }
+}
+@keyframes tiki-editorial-settle-kf {
+  0% { opacity: 0; transform: translateY(10px) scale(0.96); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes tiki-horizon-cruise-kf {
+  0%, 100% { transform: translateX(-4px) translateY(1px) rotate(-1.5deg); }
+  50% { transform: translateX(6px) translateY(-3px) rotate(1.5deg); }
+}
+@keyframes tiki-petal-drift-kf {
+  0% { transform: translate3d(0, -10px, 0) rotate(0deg); opacity: 0; }
+  20% { opacity: 0.72; }
+  80% { opacity: 0.55; }
+  100% { transform: translate3d(22px, 52px, 0) rotate(28deg); opacity: 0; }
+}
+
+.tiki-peek-pop { transform-origin: bottom center; animation: tiki-peek-pop-kf 3.4s ease-in-out infinite; }
+.tiki-overhang-sway { transform-origin: top center; animation: tiki-overhang-sway-kf 4.2s ease-in-out infinite; }
+.tiki-diagonal-glide { transform-origin: center; animation: tiki-diagonal-glide-kf 3.8s ease-in-out infinite; }
+.tiki-gentle-breathe { transform-origin: bottom center; animation: tiki-gentle-breathe-kf 4.8s ease-in-out infinite; }
+.tiki-editorial-settle { animation: tiki-editorial-settle-kf 0.55s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.tiki-horizon-cruise { transform-origin: bottom center; animation: tiki-horizon-cruise-kf 4.0s ease-in-out infinite; }
+.tiki-petal-drift { animation: tiki-petal-drift-kf 6.5s ease-in-out infinite; }
+
+@media (prefers-reduced-motion: reduce) {
+  .tiki-peek-pop,
+  .tiki-overhang-sway,
+  .tiki-diagonal-glide,
+  .tiki-gentle-breathe,
+  .tiki-editorial-settle,
+  .tiki-horizon-cruise,
+  .tiki-petal-drift,
+  .tiki-ad-sheen,
+  .tiki-ad-fly,
+  .tiki-ad-convoy,
+  .tiki-ad-marquee,
+  .tiki-gradient-flow,
+  .tiki-aurora-drift,
+  .tiki-aurora-drift-delay,
+  .tiki-edge-float,
+  .tiki-edge-float-alt,
+  .tiki-mascot-bob,
+  .tiki-scooter-glide,
+  .tiki-plane-arc,
+  .tiki-pop-pulse {
+    animation: none !important;
+  }
+}
+
+/* Theme-driven workspace shell textures, typography, cards, primary actions & form inputs (screen-only, print stays pure white) */
+@media screen {
+  :root[data-theme-archetype] {
+    scroll-padding-top: 96px;
+  }
+
+  :root[data-theme-nav="top"] {
+    scroll-padding-top: 168px;
+  }
+
+  :root[data-theme-chrome="blueprint-grid-bar"] .tiki-themed-shell {
+    background-image:
+      linear-gradient(rgba(30, 41, 59, 0.06) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(30, 41, 59, 0.06) 1px, transparent 1px);
+    background-size: 26px 26px;
+  }
+
+  :root[data-theme-chrome="ribbon-top-bar"] .tiki-themed-shell {
+    box-shadow: inset 0 60px 80px -60px rgba(220, 38, 38, 0.08);
+  }
+
+  :root[data-theme-chrome="velvet-marquee"] .tiki-themed-shell {
+    box-shadow: inset 0 70px 100px -70px rgba(127, 29, 29, 0.14);
+  }
+
+  :root[data-theme-chrome="command-strip"] .tiki-themed-shell {
+    box-shadow: inset 0 60px 90px -65px rgba(0, 43, 127, 0.14);
+  }
+
+  :root[data-theme-archetype] .tiki-themed-shell {
+    background-color: var(--tiki-canvas-bg, #f4f6fa);
+    font-family: var(--tiki-font-body, "Plus Jakarta Sans", system-ui, sans-serif);
+  }
+
+  /* Distinct canvas texture per unique theme concept */
+  :root[data-theme-pattern="dot-halftone"] .tiki-themed-shell {
+    background-image: radial-gradient(rgba(15, 23, 42, 0.14) 1px, transparent 1px);
+    background-size: 18px 18px;
+  }
+
+  :root[data-theme-pattern="newsprint-rules"] .tiki-themed-shell {
+    background-image: repeating-linear-gradient(
+      to bottom,
+      transparent 0px,
+      transparent 35px,
+      rgba(28, 25, 23, 0.05) 35px,
+      rgba(28, 25, 23, 0.05) 36px
+    );
+  }
+
+  :root[data-theme-pattern="ledger-columns"] .tiki-themed-shell {
+    background-image:
+      linear-gradient(90deg, rgba(15, 23, 42, 0.045) 1px, transparent 1px),
+      repeating-linear-gradient(to bottom, transparent 0 43px, rgba(15, 23, 42, 0.03) 43px 44px);
+    background-size: 96px 100%, 100% 44px;
+  }
+
+  :root[data-theme-pattern="blueprint-grid"] .tiki-themed-shell {
+    background-image:
+      linear-gradient(rgba(3, 105, 161, 0.06) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(3, 105, 161, 0.06) 1px, transparent 1px);
+    background-size: 28px 28px;
+  }
+
+  :root[data-theme-pattern="diagonal-stripes"] .tiki-themed-shell {
+    background-image: repeating-linear-gradient(
+      -45deg,
+      transparent 0px,
+      transparent 16px,
+      rgba(15, 23, 42, 0.032) 16px,
+      rgba(15, 23, 42, 0.032) 18px
+    );
+  }
+
+  :root[data-theme-pattern="ketupat-diamond"] .tiki-themed-shell {
+    background-image:
+      linear-gradient(45deg, rgba(6, 78, 59, 0.045) 25%, transparent 25%),
+      linear-gradient(-45deg, rgba(6, 78, 59, 0.045) 25%, transparent 25%),
+      linear-gradient(45deg, transparent 75%, rgba(217, 119, 6, 0.04) 75%),
+      linear-gradient(-45deg, transparent 75%, rgba(217, 119, 6, 0.04) 75%);
+    background-size: 36px 36px;
+  }
+
+  :root[data-theme-pattern="batik-kawung"] .tiki-themed-shell {
+    background-image:
+      radial-gradient(circle at 0 0, rgba(146, 64, 14, 0.06) 14%, transparent 15%),
+      radial-gradient(circle at 100% 0, rgba(146, 64, 14, 0.06) 14%, transparent 15%),
+      radial-gradient(circle at 0 100%, rgba(146, 64, 14, 0.06) 14%, transparent 15%),
+      radial-gradient(circle at 100% 100%, rgba(146, 64, 14, 0.06) 14%, transparent 15%);
+    background-size: 42px 42px;
+  }
+
+  :root[data-theme-pattern="flag-chevron"] .tiki-themed-shell {
+    background-image:
+      linear-gradient(135deg, rgba(185, 28, 28, 0.045) 25%, transparent 25%),
+      linear-gradient(225deg, rgba(185, 28, 28, 0.045) 25%, transparent 25%);
+    background-size: 44px 44px;
+  }
+
+  :root[data-theme-pattern="postal-airmail"] .tiki-themed-shell {
+    background-image: repeating-linear-gradient(
+      -45deg,
+      rgba(0, 64, 192, 0.03) 0px,
+      rgba(0, 64, 192, 0.03) 12px,
+      transparent 12px,
+      transparent 24px,
+      rgba(220, 38, 38, 0.03) 24px,
+      rgba(220, 38, 38, 0.03) 36px,
+      transparent 36px,
+      transparent 48px
+    );
+  }
+
+  :root[data-theme-pattern="nautical-contours"] .tiki-themed-shell,
+  :root[data-theme-pattern="wave-latitude"] .tiki-themed-shell {
+    background-image:
+      repeating-radial-gradient(circle at 10% 110%, transparent 0 42px, rgba(12, 74, 110, 0.04) 42px 43px),
+      repeating-linear-gradient(to bottom, transparent 0 63px, rgba(12, 74, 110, 0.045) 63px 64px);
+  }
+
+  :root[data-theme-pattern="topographic-lines"] .tiki-themed-shell {
+    background-image:
+      repeating-radial-gradient(ellipse at 85% 15%, transparent 0 34px, rgba(20, 83, 45, 0.045) 34px 35px),
+      repeating-radial-gradient(ellipse at 12% 88%, transparent 0 46px, rgba(15, 23, 42, 0.035) 46px 47px);
+  }
+
+  :root[data-theme-pattern="petal-speckle"] .tiki-themed-shell {
+    background-image:
+      radial-gradient(circle at 15% 15%, rgba(244, 114, 182, 0.12), transparent 42%),
+      radial-gradient(circle at 88% 82%, rgba(253, 230, 138, 0.18), transparent 45%),
+      radial-gradient(rgba(190, 24, 93, 0.08) 1.5px, transparent 1.5px);
+    background-size: auto, auto, 34px 34px;
+  }
+
+  :root[data-theme-pattern="lantern-bokeh"] .tiki-themed-shell,
+  :root[data-theme-pattern="starfield-soft"] .tiki-themed-shell {
+    background-image:
+      radial-gradient(circle at 18% 16%, rgba(251, 191, 36, 0.12), transparent 36%),
+      radial-gradient(circle at 84% 78%, rgba(16, 185, 129, 0.08), transparent 42%),
+      radial-gradient(rgba(180, 83, 9, 0.09) 1px, transparent 1px);
+    background-size: auto, auto, 48px 48px;
+  }
+
+  :root[data-theme-pattern="prism-mesh"] .tiki-themed-shell,
+  :root[data-theme-pattern="aurora-soft"] .tiki-themed-shell {
+    background-image:
+      radial-gradient(circle at 12% 18%, var(--tiki-primary-soft, rgba(59, 130, 246, 0.18)), transparent 40%),
+      radial-gradient(circle at 88% 12%, var(--tiki-accent-tint, rgba(220, 38, 38, 0.14)), transparent 38%),
+      radial-gradient(circle at 75% 88%, rgba(255, 255, 255, 0.8), transparent 48%);
+  }
+
+  :root[data-theme-pattern="confetti-micro"] .tiki-themed-shell {
+    background-image:
+      radial-gradient(circle, rgba(251, 191, 36, 0.16) 2px, transparent 2px),
+      radial-gradient(circle, rgba(0, 64, 192, 0.1) 1.5px, transparent 1.5px);
+    background-size: 56px 56px, 38px 38px;
+    background-position: 0 0, 19px 22px;
+  }
+
+  :root[data-theme-pattern="lotus-rings"] .tiki-themed-shell,
+  :root[data-theme-pattern="arch-lattice"] .tiki-themed-shell {
+    background-image:
+      radial-gradient(circle at 50% 0%, rgba(217, 119, 6, 0.07), transparent 46%),
+      repeating-radial-gradient(circle at 50% 100%, transparent 0 48px, rgba(146, 64, 14, 0.04) 48px 49px);
+  }
+
+  :root[data-theme-pattern="medical-cross"] .tiki-themed-shell {
+    background-image:
+      linear-gradient(rgba(220, 38, 38, 0.03) 2px, transparent 2px),
+      linear-gradient(90deg, rgba(220, 38, 38, 0.03) 2px, transparent 2px);
+    background-size: 40px 40px;
+  }
+
+  :root[data-theme-pattern="market-ticks"] .tiki-themed-shell,
+  :root[data-theme-pattern="circuit-trace"] .tiki-themed-shell {
+    background-image:
+      linear-gradient(rgba(16, 185, 129, 0.055) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(15, 23, 42, 0.04) 1px, transparent 1px);
+    background-size: 24px 24px;
+  }
+
+  :root[data-theme-pattern="hex-network"] .tiki-themed-shell,
+  :root[data-theme-pattern="crosshatch-paper"] .tiki-themed-shell,
+  :root[data-theme-pattern="woven-linen"] .tiki-themed-shell,
+  :root[data-theme-pattern="grain-parchment"] .tiki-themed-shell,
+  :root[data-theme-pattern="wheat-rows"] .tiki-themed-shell,
+  :root[data-theme-pattern="sunburst-arc"] .tiki-themed-shell,
+  :root[data-theme-pattern="bamboo-vertical"] .tiki-themed-shell {
+    background-image:
+      repeating-linear-gradient(90deg, transparent 0 31px, rgba(15, 23, 42, 0.025) 31px 32px),
+      repeating-linear-gradient(0deg, transparent 0 31px, rgba(15, 23, 42, 0.025) 31px 32px);
+  }
+
+  :root[data-theme-shell="left-arch"] .tiki-themed-shell {
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5);
+  }
+
+  /* Typography voice shifts across workspace headings & financial figures */
+  :root[data-theme-motif] main h1,
+  :root[data-theme-motif] main h2,
+  :root[data-theme-motif] main h3 {
+    font-family: var(--tiki-font-display, "Plus Jakarta Sans", sans-serif);
+  }
+
+  :root[data-theme-motif] main .tabular-nums {
+    font-family: var(--tiki-font-data, "JetBrains Mono", monospace);
+  }
+
+  /* Inputs, selects & textareas adapt per motif's unique inputStyle without clipping */
+  :root[data-theme-motif] main input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([data-plain-input]),
+  :root[data-theme-motif] main select:not([data-plain-input]),
+  :root[data-theme-motif] main textarea,
+  :root[data-theme-motif] header select:not([data-plain-input]),
+  :root[data-theme-motif] header input:not([data-plain-input]),
+  :root[data-theme-motif] form input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([data-plain-input]),
+  :root[data-theme-motif] form select:not([data-plain-input]),
+  :root[data-theme-motif] form textarea {
+    box-sizing: border-box;
+    min-width: 0;
+    max-width: 100%;
+    border-radius: min(var(--tiki-input-radius, 8px), 10px);
+    border-width: min(var(--tiki-input-border-w, 1px), 1.5px);
+    border-color: var(--tiki-accent-ink-border, #cbd5e1);
+    background-color: var(--tiki-input-bg, #ffffff);
+    transition: border-color 180ms ease, box-shadow 180ms ease, background-color 180ms ease;
+  }
+
+  /* Spreadsheet & compact table inputs stay crisp so text never clips on rounded edges */
+  :root[data-theme-motif] main table input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([data-plain-input]),
+  :root[data-theme-motif] main table select:not([data-plain-input]),
+  :root[data-theme-motif] main table textarea {
+    border-radius: min(var(--tiki-input-radius, 6px), 6px) !important;
+  }
+
+  :root[data-theme-input="underline"] main input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([data-plain-input]),
+  :root[data-theme-input="underline"] main select:not([data-plain-input]),
+  :root[data-theme-input="underline"] main textarea,
+  :root[data-theme-input="underline"] form input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([data-plain-input]),
+  :root[data-theme-input="underline"] form select:not([data-plain-input]),
+  :root[data-theme-input="underline"] form textarea {
+    border-top-width: 0;
+    border-left-width: 0;
+    border-right-width: 0;
+    border-bottom-width: 1.5px;
+    border-bottom-color: rgba(28, 25, 23, 0.45);
+    background-color: rgba(255, 252, 246, 0.65);
+    border-radius: 0;
+  }
+
+  :root[data-theme-input="brutal"] main input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([data-plain-input]),
+  :root[data-theme-input="brutal"] main select:not([data-plain-input]),
+  :root[data-theme-input="brutal"] main textarea,
+  :root[data-theme-input="brutal"] form input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([data-plain-input]) {
+    box-shadow: 2px 2px 0 rgba(15, 23, 42, 0.14);
+  }
+
+  :root[data-theme-input="framed-double"] main input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([data-plain-input]),
+  :root[data-theme-input="framed-double"] main select:not([data-plain-input]),
+  :root[data-theme-input="framed-double"] main textarea {
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.7);
+  }
+
+  :root[data-theme-motif] main input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([data-plain-input]):focus,
+  :root[data-theme-motif] main select:not([data-plain-input]):focus,
+  :root[data-theme-motif] main textarea:focus,
+  :root[data-theme-motif] form input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([data-plain-input]):focus,
+  :root[data-theme-motif] form select:not([data-plain-input]):focus,
+  :root[data-theme-motif] form textarea:focus {
+    outline: none;
+    border-color: var(--tiki-accent, #0040C0) !important;
+    background-color: #ffffff;
+    box-shadow: 0 0 0 3px var(--tiki-accent-ring, rgba(0, 64, 192, 0.18));
+  }
+
+  :root[data-theme-input="brutal"] main input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([data-plain-input]):focus,
+  :root[data-theme-input="brutal"] main select:not([data-plain-input]):focus,
+  :root[data-theme-input="brutal"] main textarea:focus,
+  :root[data-theme-input="brutal"] form input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([data-plain-input]):focus {
+    box-shadow: 3px 3px 0 var(--tiki-accent, #991B1B);
+  }
+
+  /* Primary solid buttons harmonize to the active motif's unique accent & crisp non-oval geometry */
+  :root[data-theme-motif] header button.bg-\[\#0040C0\]:not(.rounded-2xl):not(.rounded-xl),
+  :root[data-theme-motif] main button.bg-\[\#0040C0\]:not(.rounded-2xl):not(.rounded-xl),
+  :root[data-theme-motif] form button.bg-\[\#0040C0\]:not(.rounded-2xl):not(.rounded-xl),
+  :root[data-theme-motif] main button.bg-\[\#002B7F\]:not(.rounded-2xl):not(.rounded-xl) {
+    background-color: var(--tiki-accent, #0040C0);
+    border-radius: min(var(--tiki-btn-radius, 8px), 12px);
+    transition: background-color 180ms ease, transform 140ms ease, box-shadow 180ms ease;
+  }
+
+  /* Interactive KPI card-buttons (e.g., TOTAL UANG DI BRANKAS) keep card radius, never pill radius */
+  :root[data-theme-motif] main button.bg-\[\#002B7F\].rounded-2xl,
+  :root[data-theme-motif] main button.bg-\[\#002B7F\].rounded-xl,
+  :root[data-theme-motif] main button.bg-\[\#0040C0\].rounded-2xl,
+  :root[data-theme-motif] main button.bg-\[\#0040C0\].rounded-xl {
+    background-color: var(--tiki-accent, #002B7F);
+    border-radius: min(var(--tiki-card-radius, 12px), 16px);
+    transition: background-color 180ms ease, transform 140ms ease, box-shadow 180ms ease;
+  }
+
+  :root[data-theme-motif] header button.bg-\[\#0040C0\]:hover,
+  :root[data-theme-motif] main button.bg-\[\#0040C0\]:hover,
+  :root[data-theme-motif] form button.bg-\[\#0040C0\]:hover,
+  :root[data-theme-motif] main button.bg-\[\#002B7F\]:hover {
+    background-color: var(--tiki-accent-hover, #002B7F);
+  }
+
+  :root[data-theme-input="brutal"] header button.bg-\[\#0040C0\],
+  :root[data-theme-input="brutal"] main button.bg-\[\#0040C0\],
+  :root[data-theme-input="brutal"] form button.bg-\[\#0040C0\] {
+    border: 1.5px solid #0f172a;
+    box-shadow: 2px 2px 0 #0f172a;
+  }
+
+  :root[data-theme-input="brutal"] header button.bg-\[\#0040C0\]:hover,
+  :root[data-theme-input="brutal"] main button.bg-\[\#0040C0\]:hover,
+  :root[data-theme-input="brutal"] form button.bg-\[\#0040C0\]:hover {
+    transform: translate(-1px, -1px);
+    box-shadow: 3px 3px 0 #0f172a;
+  }
+
+  :root[data-theme-input="underline"] header button.bg-\[\#0040C0\],
+  :root[data-theme-input="underline"] main button.bg-\[\#0040C0\],
+  :root[data-theme-input="underline"] form button.bg-\[\#0040C0\] {
+    background-color: #1c1917;
+    letter-spacing: 0.04em;
+  }
+
+  :root[data-theme-input="underline"] header button.bg-\[\#0040C0\]:hover,
+  :root[data-theme-input="underline"] main button.bg-\[\#0040C0\]:hover,
+  :root[data-theme-input="underline"] form button.bg-\[\#0040C0\]:hover {
+    background-color: var(--tiki-accent, #7c2d12);
+  }
+
+  /* Workspace KPI & section cards adapt per motif with crisp non-oval corners */
+  :root[data-theme-motif] main > div .bg-white.rounded-2xl:not([data-plain-card]),
+  :root[data-theme-motif] main > div .bg-white.rounded-xl:not([data-plain-card]) {
+    background-color: var(--tiki-card-bg, #ffffff);
+    border-radius: min(var(--tiki-card-radius, 12px), 16px);
+    border-width: var(--tiki-card-border-w, 1px);
+    border-color: var(--tiki-accent-ink-border, #e2e8f0);
+    box-shadow: var(--tiki-card-shadow, 0 1px 3px rgba(15, 23, 42, 0.06));
+  }
+
+  :root[data-theme-shell="floating-glass"] main > div .bg-white.rounded-2xl:not([data-plain-card]),
+  :root[data-theme-shell="floating-glass"] main > div .bg-white.rounded-xl:not([data-plain-card]) {
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    border-color: rgba(255, 255, 255, 0.8);
+  }
+
+  :root[data-theme-motif] input[type="checkbox"],
+  :root[data-theme-motif] input[type="radio"] {
+    accent-color: var(--tiki-accent, #0040C0);
+  }
+}
+
+
+
 
 
 

@@ -17,6 +17,7 @@ import {
   ArrowRight,
   X,
   HandCoins,
+  Landmark,
 } from 'lucide-react';
 import { KpiCard, PiutangKpiCard } from './KpiCard';
 import { AppModal } from './AppModal';
@@ -58,6 +59,11 @@ import {
 } from '../lib/formatters';
 import type { CreateDebtPayload } from '../lib/serverSync';
 import {
+  parseVaultPocketValue,
+  type VaultBalanceSummary,
+  type VaultPocketOption,
+} from '../lib/vaultMetrics';
+import {
   downloadDailyReportAsJpg,
   type DailyReportJpgRow,
 } from '../lib/dailyReportJpg';
@@ -70,6 +76,7 @@ import {
   type TikikuBreakdown,
 } from '../lib/tikikuBreakdown';
 import { saveDailyNote, type TransactionInputPayload } from '../lib/firestoreService';
+import { stripCorpExtraMarker } from '../lib/corpExtra';
 import { RupiahCell } from './RupiahCell';
 import { getActiveHolidayTheme } from '../lib/holidayTheme';
 import { getHolidayTitleFontClass } from '../lib/mascotAssets';
@@ -102,6 +109,9 @@ interface DailyReportViewProps {
   onDeleteCustomCategory?: (name: string) => Promise<void>;
   debts?: DebtRecord[];
   onCreateDebt?: (payload: CreateDebtPayload) => Promise<void>;
+  vaultPockets?: VaultPocketOption[];
+  vaultSummary?: VaultBalanceSummary;
+  onOpenBrankas?: () => void;
   firebaseLinked?: boolean;
   serverDailyNote?: DailyNote | null;
   onSaveDailyNoteServer?: (dateISO: string, content: string) => Promise<DailyNote>;
@@ -147,7 +157,7 @@ function toDraft(tx: FinancialTransaction): RowDraft {
     paymentMethod: tx.paymentMethod || 'Tunai / Kas',
     pemasukan: tx.type === 'pemasukan' ? String(tx.amount) : '',
     pengeluaran: tx.type === 'pengeluaran' ? String(tx.amount) : '',
-    notes: tx.notes || '',
+    notes: stripCorpExtraMarker(tx.notes),
     branch: tx.branch || DEFAULT_BRANCH,
   };
 }
@@ -156,7 +166,7 @@ function emptyPinnedDraft(item: PinnedDailyItem, defaultBranch: string): RowDraf
   return {
     description: item.label,
     category: item.category,
-    paymentMethod: 'Tunai / Kas',
+    paymentMethod: '',
     pemasukan: '',
     pengeluaran: '',
     notes: '',
@@ -185,12 +195,15 @@ export function DailyReportView({
   onDeleteCustomCategory,
   debts = [],
   onCreateDebt,
+  vaultPockets = [],
+  vaultSummary,
+  onOpenBrankas,
   firebaseLinked = true,
   serverDailyNote = null,
   onSaveDailyNoteServer,
 }: DailyReportViewProps) {
   const todayISO = getTodayISO();
-  const holidayTheme = useMemo(() => getActiveHolidayTheme(), []);
+  const holidayTheme = getActiveHolidayTheme();
   const titleFontClass = getHolidayTitleFontClass(holidayTheme);
   const [drafts, setDrafts] = useState<Record<string, RowDraft>>({});
   const [savingKey, setSavingKey] = useState<string | null>(null);
@@ -219,8 +232,8 @@ export function DailyReportView({
 
   // Blank inline row ("+ Tambah Baris Baru") state
   const [newDesc, setNewDesc] = useState('');
-  const [newCategory, setNewCategory] = useState<string>(DAILY_EXTRA_CATEGORIES[0]);
-  const [newMethod, setNewMethod] = useState<string>('Tunai / Kas');
+  const [newCategory, setNewCategory] = useState<string>('');
+  const [newMethod, setNewMethod] = useState<string>('');
   const [newPemasukan, setNewPemasukan] = useState('');
   const [newPengeluaran, setNewPengeluaran] = useState('');
   const [newNotes, setNewNotes] = useState('');
@@ -230,11 +243,17 @@ export function DailyReportView({
   const [debtFormOpen, setDebtFormOpen] = useState(false);
   const [debtName, setDebtName] = useState('');
   const [debtAmountRaw, setDebtAmountRaw] = useState('');
-  const [debtDate, setDebtDate] = useState(todayISO);
-  const [debtMethod, setDebtMethod] = useState<string>('Tunai / Kas');
+  const [debtDate, setDebtDate] = useState(selectedDate <= todayISO ? selectedDate : todayISO);
+  const [debtMethod, setDebtMethod] = useState<string>('');
   const [debtNotes, setDebtNotes] = useState('');
+  const [debtSource, setDebtSource] = useState<'external' | 'brankas'>('external');
+  const [debtVaultPocket, setDebtVaultPocket] = useState<string>('sedekah');
   const [savingDebt, setSavingDebt] = useState(false);
   const [debtFeedback, setDebtFeedback] = useState<string | null>(null);
+
+  useEffect(() => {
+    setDebtDate(selectedDate <= todayISO ? selectedDate : todayISO);
+  }, [selectedDate, todayISO]);
 
   const [addingCatFor, setAddingCatFor] = useState<string | null>(null); // 'new' or tx.id
   const [customCatDraft, setCustomCatDraft] = useState('');
@@ -506,10 +525,18 @@ export function DailyReportView({
     if (!onCreateDebt) return;
     setRowError(null);
     setDebtFeedback(null);
-    const cleanName = debtName.trim();
+    const isBrankas = debtSource === 'brankas';
+    const pickedPocket = isBrankas ? parseVaultPocketValue(debtVaultPocket) : null;
+    const effectiveName = isBrankas && pickedPocket
+      ? `Brankas — ${pickedPocket.label}`
+      : debtName.trim();
     const numeric = parseDigits(debtAmountRaw);
-    if (cleanName.length < 2) {
+    if (!isBrankas && effectiveName.length < 2) {
       setRowError('Nama pemberi pinjaman minimal 2 karakter.');
+      return;
+    }
+    if (!isBrankas && !debtMethod) {
+      setRowError('Pilih metode pembayaran terlebih dahulu.');
       return;
     }
     if (numeric <= 0) {
@@ -524,18 +551,32 @@ export function DailyReportView({
     try {
       await onCreateDebt({
         scope: 'daily',
-        lenderName: cleanName,
+        lenderName: effectiveName,
         amount: numeric,
         borrowDate: debtDate,
-        paymentMethod: debtMethod,
+        paymentMethod: isBrankas ? 'Tunai / Kas' : debtMethod,
         notes: debtNotes.trim(),
+        ...(pickedPocket
+          ? {
+              vaultSourceBucket: pickedPocket.bucket,
+              vaultSourceCategory: pickedPocket.category,
+            }
+          : {}),
       });
       setDebtName('');
       setDebtAmountRaw('');
       setDebtNotes('');
-      setDebtDate(todayISO);
+      setDebtMethod('');
+      setDebtSource('external');
+      const savedDate = debtDate;
+      setDebtDate(savedDate);
+      if (savedDate !== selectedDate) {
+        onChangeDate(savedDate);
+      }
       setDebtFeedback(
-        `Pinjaman dari ${cleanName} (${formatRupiah(numeric)}) masuk ke laporan tanggal ${formatDateID(debtDate)} & menambah saldo ${debtMethod} (terpisah dari pemasukan usaha).`
+        isBrankas && pickedPocket
+          ? `Pinjaman dari Brankas (${pickedPocket.label}) sebesar ${formatRupiah(numeric)} masuk tanggal ${formatDateID(savedDate)} & saldo brankas berkurang.`
+          : `Pinjaman dari ${effectiveName} (${formatRupiah(numeric)}) masuk ke laporan tanggal ${formatDateID(savedDate)} & menambah saldo ${debtMethod} (terpisah dari pemasukan usaha).`
       );
     } catch (err) {
       setRowError(err instanceof Error ? err.message : 'Gagal menyimpan pinjaman.');
@@ -755,6 +796,8 @@ export function DailyReportView({
 
   const totals = useMemo(() => {
     const fin = computeFinancialTotals(dateTransactions, { includePaidCorporate: true });
+    const carryTxs = transactions.filter((tx) => tx.date <= selectedDate);
+    const carry = computeFinancialTotals(carryTxs, { includePaidCorporate: true });
     let latestTx: FinancialTransaction | null = null;
     let latestMillis = 0;
 
@@ -785,14 +828,14 @@ export function DailyReportView({
       tikikuQris: fin.tikikuQris,
       corporateTotal: fin.corporateTotal,
       corporatePaid: fin.corporatePaid,
-      corporateUnpaid: fin.corporateUnpaid,
+      corporateUnpaid: carry.corporateUnpaid,
       codPaid: fin.codPaid,
-      codUnpaid: fin.codUnpaid,
+      codUnpaid: carry.codUnpaid,
       isBalanced: fin.isBalanced,
       count: dateTransactions.length,
       latestTx,
     };
-  }, [dateTransactions]);
+  }, [dateTransactions, transactions, selectedDate]);
 
   const setDraftField = (key: string, field: keyof RowDraft, value: string, fallback?: RowDraft) => {
     setDrafts((prev) => {
@@ -881,6 +924,11 @@ export function DailyReportView({
     // Skip no-op write if unchanged
     const isCorpPin = item.key === 'pengiriman_corporate';
     const isCodPin = item.key === 'pengiriman_cod';
+    const isTikikuPin = item.key === 'tikiku';
+    if (!isCorpPin && !isCodPin && !isTikikuPin && !existingTx && !draft.paymentMethod) {
+      setRowError(`Pilih metode pembayaran terlebih dahulu untuk "${item.label}".`);
+      return;
+    }
     const nextPaymentMethod = (
       isCorpPin
         ? 'Tempo Korporat'
@@ -925,8 +973,12 @@ export function DailyReportView({
       window.setTimeout(() => {
         setSavedKey((curr) => (curr === key ? null : curr));
       }, 1800);
-    } catch {
-      setRowError(`Gagal menyimpan baris "${item.label}". Periksa izin akses Anda.`);
+    } catch (err) {
+      setRowError(
+        err instanceof Error && err.message
+          ? err.message
+          : `Gagal menyimpan baris "${item.label}". Periksa izin akses Anda.`
+      );
     } finally {
       setSavingKey(null);
     }
@@ -1021,6 +1073,14 @@ export function DailyReportView({
       setRowError('Isi kolom "Nama Pengeluaran / Pemasukan" terlebih dahulu.');
       return;
     }
+    if (!newCategory) {
+      setRowError('Pilih kategori terlebih dahulu.');
+      return;
+    }
+    if (!newMethod) {
+      setRowError('Pilih metode pembayaran terlebih dahulu.');
+      return;
+    }
     if (inVal <= 0 && outVal <= 0) {
       setRowError('Masukkan nominal di kolom Pemasukan atau Pengeluaran.');
       return;
@@ -1036,20 +1096,26 @@ export function DailyReportView({
         type,
         date: selectedDate,
         referenceNo: '',
-        category: newCategory || 'Lain-lain',
+        category: newCategory,
         description: cleanDesc,
         amount,
         branch: DEFAULT_BRANCH,
-        paymentMethod: (newMethod || 'Tunai / Kas') as PaymentMethod,
+        paymentMethod: newMethod as PaymentMethod,
         status: isAdmin ? 'terverifikasi' : 'tercatat',
         notes: newNotes.trim(),
       });
       setNewDesc('');
+      setNewCategory('');
+      setNewMethod('');
       setNewPemasukan('');
       setNewPengeluaran('');
       setNewNotes('');
-    } catch {
-      setRowError('Gagal menambahkan baris baru ke database.');
+    } catch (err) {
+      setRowError(
+        err instanceof Error && err.message
+          ? err.message
+          : 'Gagal menambahkan baris baru ke database.'
+      );
     } finally {
       setAddingNew(false);
     }
@@ -1309,6 +1375,37 @@ export function DailyReportView({
           ? totals.latestTx.updatedByName || totals.latestTx.createdByName
           : '',
         dailyNote: combinedDailyNoteForExport,
+        brankas: vaultSummary
+          ? {
+              totalBalance: vaultSummary.totalBalance,
+              includesTodayCash: vaultSummary.todayTunaiPenjualan !== 0,
+              items: [
+                ...(vaultSummary.todayTunaiPenjualan !== 0
+                  ? [
+                      {
+                        label: 'Tunai Penjualan (hari ini)',
+                        amount: vaultSummary.todayTunaiPenjualan,
+                      },
+                    ]
+                  : []),
+                ...(vaultSummary.uangSetoran !== 0
+                  ? [
+                      {
+                        label: 'Uang Setoran (s.d. kemarin)',
+                        amount: vaultSummary.uangSetoran,
+                      },
+                    ]
+                  : []),
+                ...(vaultSummary.sedekah !== 0
+                  ? [{ label: 'Uang Sedekah', amount: vaultSummary.sedekah }]
+                  : []),
+                ...Object.entries(vaultSummary.lainnyaByCategory)
+                  .filter(([, info]) => info.balance !== 0)
+                  .sort(([a], [b]) => a.localeCompare(b, 'id'))
+                  .map(([cat, info]) => ({ label: cat, amount: info.balance })),
+              ],
+            }
+          : undefined,
       });
     } catch {
       setRowError('Gagal membuat file gambar JPG laporan harian.');
@@ -1457,43 +1554,31 @@ export function DailyReportView({
         </div>
       )}
 
-      {/* Daily Summary KPI Row (6 cards including persistent Saldo Utang) */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3">
+      {/* Clean Daily Summary KPI Row + Total Uang di Brankas Card (no rincian panel in UI — kept in JPG export only) */}
+      <div
+        className={`grid grid-cols-1 sm:grid-cols-2 ${
+          vaultSummary ? 'lg:grid-cols-4' : 'lg:grid-cols-3 xl:grid-cols-6'
+        } gap-3`}
+      >
         <KpiCard
           tone="blue"
           label="Pemasukan Usaha"
           value={formatRupiah(totals.pemasukan)}
-          sub={
-            totals.pinjamanMasuk > 0
-              ? `+ Pinj. ${formatRupiah(totals.pinjamanMasuk)} · Total ${formatRupiah(totals.totalKasMasuk)}`
-              : undefined
-          }
         />
         <KpiCard
           tone="red"
           label="Total Pengeluaran"
           value={formatRupiah(totals.pengeluaran)}
-          sub={
-            totals.pembayaranUtang > 0
-              ? `Saldo Kas: ${formatRupiah(totals.saldo)} · Utang: ${formatRupiah(totals.pembayaranUtang)}`
-              : `Saldo Kas: ${formatRupiah(totals.saldo)}`
-          }
         />
         <KpiCard
           tone={totals.saldoTunai >= 0 ? 'emerald' : 'red'}
           label="Saldo Tunai"
           value={formatRupiah(totals.saldoTunai)}
-          sub={`Masuk ${formatRupiah(totals.tunaiIn)} − Keluar ${formatRupiah(totals.tunaiOut)}`}
         />
         <KpiCard
           tone="indigo"
           label="Saldo Non-Tunai"
           value={formatRupiah(totals.saldoNonTunai)}
-          sub={
-            totals.nonTunaiOut > 0
-              ? `Tf ${formatRupiah(totals.nonTunaiTransfer)} · QRIS ${formatRupiah(totals.nonTunaiQris)} − ${formatRupiah(totals.nonTunaiOut)}`
-              : `Tf: ${formatRupiah(totals.nonTunaiTransfer)} · QRIS: ${formatRupiah(totals.nonTunaiQris)}`
-          }
         />
         <PiutangKpiCard
           corporateUnpaid={totals.corporateUnpaid}
@@ -1508,12 +1593,34 @@ export function DailyReportView({
           onClick={() => onOpenUtang?.({ scope: 'daily' })}
           sub={
             unpaidDailyDebt.count > 0
-              ? `${unpaidDailyDebt.count} belum lunas${
-                  unpaidDailyDebt.partialCount > 0 ? ` (${unpaidDailyDebt.partialCount} dicicil)` : ''
-                } · Kelola`
-              : 'Tidak ada utang aktif'
+              ? `${unpaidDailyDebt.count} belum lunas`
+              : undefined
           }
         />
+        {vaultSummary && (
+          <button
+            type="button"
+            onClick={() => onOpenBrankas?.()}
+            className={`sm:col-span-2 lg:col-span-2 rounded-2xl border border-[#002B7F]/15 bg-[#002B7F] px-4 py-3 text-left text-white shadow-sm transition hover:bg-[#002366] flex flex-col justify-center min-w-0 ${
+              onOpenBrankas ? 'cursor-pointer' : 'cursor-default'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2 min-w-0">
+              <span className="text-[11px] font-bold uppercase tracking-wide text-blue-100 leading-tight">
+                TOTAL UANG DI BRANKAS
+              </span>
+              <Landmark className="h-4 w-4 shrink-0 text-blue-200" />
+            </div>
+            <p className="mt-1 font-mono text-xl font-bold tabular-nums leading-tight sm:text-2xl break-words">
+              {formatRupiah(vaultSummary.totalBalance)}
+            </p>
+            <p className="mt-0.5 text-[11px] text-blue-200/90 leading-snug break-words">
+              {vaultSummary.todayTunaiPenjualan !== 0
+                ? 'Termasuk tunai penjualan hari ini'
+                : 'Seluruh isi brankas saat ini'}
+            </p>
+          </button>
+        )}
       </div>
 
       {/* Quick Pinjam Uang / Utang Harian Strip */}
@@ -1539,24 +1646,88 @@ export function DailyReportView({
           </button>
           {debtFormOpen && (
             <form onSubmit={handleSubmitDebt} className="px-4 pb-4 pt-2 border-t border-red-100 space-y-2.5 bg-red-50/20">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[11px] font-semibold text-slate-600">Sumber Pinjaman:</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDebtSource('external');
+                    setDebtMethod('');
+                  }}
+                  className={`px-3 py-1 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
+                    debtSource === 'external'
+                      ? 'bg-[#002B7F] text-white border-[#002B7F]'
+                      : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'
+                  }`}
+                >
+                  Pihak Luar
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDebtSource('brankas');
+                    setDebtMethod('Tunai / Kas');
+                  }}
+                  className={`px-3 py-1 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
+                    debtSource === 'brankas'
+                      ? 'bg-emerald-700 text-white border-emerald-700'
+                      : 'bg-white text-slate-600 border-slate-300 hover:bg-emerald-50'
+                  }`}
+                >
+                  Dari Brankas Kantor
+                </button>
+              </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
-                <input
-                  type="text"
-                  value={debtName}
-                  onChange={(e) => setDebtName(e.target.value)}
-                  placeholder="Nama pemberi pinjaman..."
-                  className="lg:col-span-2 px-3 py-2 text-xs rounded-lg border border-slate-300 bg-white focus:border-[#0040C0] focus:outline-none"
-                />
+                {debtSource === 'brankas' ? (
+                  <select
+                    value={debtVaultPocket}
+                    onChange={(e) => setDebtVaultPocket(e.target.value)}
+                    className="lg:col-span-2 px-3 py-2 text-xs font-semibold rounded-lg border border-emerald-300 bg-white focus:border-emerald-600 focus:outline-none cursor-pointer"
+                  >
+                    {(vaultPockets.length > 0
+                      ? vaultPockets
+                      : [
+                          { value: 'sedekah', bucket: 'sedekah', category: 'Uang Sedekah', label: 'Uang Sedekah', balance: 0 },
+                          { value: 'tunai_penjualan', bucket: 'tunai_penjualan', category: 'Uang Setoran', label: 'Uang Setoran', balance: 0 },
+                        ]
+                    ).map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label} (Saldo: {formatRupiah(opt.balance)})
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    type="text"
+                    value={debtName}
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      setDebtName(next);
+                      if (!next.trim()) setDebtMethod('');
+                    }}
+                    placeholder="Nama pemberi pinjaman..."
+                    className="lg:col-span-2 px-3 py-2 text-xs rounded-lg border border-slate-300 bg-white focus:border-[#0040C0] focus:outline-none"
+                  />
+                )}
                 <input
                   type="text"
                   inputMode="numeric"
+                  disabled={debtSource !== 'brankas' && (!debtName.trim() || !debtMethod)}
+                  title={
+                    debtSource !== 'brankas' && !debtName.trim()
+                      ? 'Isi nama pemberi pinjaman terlebih dahulu'
+                      : debtSource !== 'brankas' && !debtMethod
+                        ? 'Pilih metode pembayaran terlebih dahulu'
+                        : undefined
+                  }
                   value={debtAmountRaw}
                   onChange={(e) => {
                     const digits = e.target.value.replace(/[^\d]/g, '');
                     setDebtAmountRaw(digits ? Number(digits).toLocaleString('id-ID') : '');
+                    if (!digits) setDebtNotes('');
                   }}
                   placeholder="Nominal (Rp)"
-                  className="px-3 py-2 text-xs font-mono font-semibold rounded-lg border border-slate-300 bg-white focus:border-[#0040C0] focus:outline-none"
+                  className="px-3 py-2 text-xs font-mono font-semibold rounded-lg border border-slate-300 bg-white focus:border-[#0040C0] focus:outline-none disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
                 />
                 <input
                   type="date"
@@ -1568,10 +1739,28 @@ export function DailyReportView({
                   className="px-3 py-2 text-xs rounded-lg border border-slate-300 bg-white focus:border-[#0040C0] focus:outline-none"
                 />
                 <select
-                  value={debtMethod}
-                  onChange={(e) => setDebtMethod(e.target.value)}
-                  className="px-3 py-2 text-xs font-semibold rounded-lg border border-slate-300 bg-white focus:border-[#0040C0] focus:outline-none cursor-pointer"
+                  value={debtSource === 'brankas' ? 'Tunai / Kas' : debtMethod}
+                  disabled={debtSource === 'brankas' || !debtName.trim()}
+                  title={
+                    debtSource !== 'brankas' && !debtName.trim()
+                      ? 'Isi nama pemberi pinjaman terlebih dahulu'
+                      : undefined
+                  }
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setDebtMethod(next);
+                    if (!next) {
+                      setDebtAmountRaw('');
+                      setDebtNotes('');
+                    }
+                  }}
+                  className={`px-3 py-2 text-xs font-semibold rounded-lg border border-slate-300 focus:border-[#0040C0] focus:outline-none disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed ${
+                    debtSource !== 'brankas' && !debtMethod
+                      ? 'bg-white text-slate-400 cursor-pointer'
+                      : 'bg-white text-slate-800 cursor-pointer'
+                  }`}
                 >
+                  {debtSource !== 'brankas' && <option value="">Pilih metode</option>}
                   {PAYMENT_METHODS.map((pm) => (
                     <option key={pm} value={pm}>
                       {pm}
@@ -1583,9 +1772,18 @@ export function DailyReportView({
                 <input
                   type="text"
                   value={debtNotes}
+                  disabled={
+                    parseDigits(debtAmountRaw) <= 0 ||
+                    (debtSource !== 'brankas' && (!debtName.trim() || !debtMethod))
+                  }
+                  title={
+                    parseDigits(debtAmountRaw) <= 0
+                      ? 'Isi nominal pinjaman terlebih dahulu'
+                      : undefined
+                  }
                   onChange={(e) => setDebtNotes(e.target.value)}
-                  placeholder="Dipakai buat bayar apa? (contoh: talangan bensin / operasional)"
-                  className="flex-1 px-3 py-2 text-xs rounded-lg border border-slate-300 bg-white focus:border-[#0040C0] focus:outline-none"
+                  placeholder="Dipakai buat bayar apa? (opsional)"
+                  className="flex-1 px-3 py-2 text-xs rounded-lg border border-slate-300 bg-white focus:border-[#0040C0] focus:outline-none disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
                 />
                 <button
                   type="submit"
@@ -1605,15 +1803,15 @@ export function DailyReportView({
 
       {/* Live Spreadsheet Table */}
       <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-        <div className="overflow-x-auto lg:overflow-x-visible">
-          <table className="w-full min-w-[780px] lg:min-w-0 lg:table-fixed text-xs border-collapse">
+        <div className="overflow-x-auto">
+          <table className="w-full table-fixed min-w-[760px] lg:min-w-0 print:min-w-0 text-xs border-collapse">
             <thead>
               <tr className="bg-[#002B7F] text-white font-semibold">
-                <th className="text-center px-1.5 py-2.5 w-[4%] border-r border-white/15">No</th>
-                <th className="text-left px-2.5 py-2.5 w-[18%] border-r border-white/15">
+                <th className="text-center px-1 py-2.5 w-[4%] border-r border-white/15">No</th>
+                <th className="text-left px-2 py-2.5 w-[18%] border-r border-white/15">
                   Nama Pengeluaran / Pemasukan
                 </th>
-                <th className="text-left px-2.5 py-2.5 w-[16%] border-r border-white/15">
+                <th className="text-left px-2 py-2.5 w-[15%] border-r border-white/15">
                   Kategori
                 </th>
                 <th className="text-right px-2 py-2.5 w-[13%] border-r border-white/15">
@@ -1622,13 +1820,13 @@ export function DailyReportView({
                 <th className="text-right px-2 py-2.5 w-[13%] border-r border-white/15">
                   Pengeluaran
                 </th>
-                <th className="text-left px-2.5 py-2.5 w-[14%] border-r border-white/15">
+                <th className="text-left px-2 py-2.5 w-[16%] border-r border-white/15">
                   Keterangan
                 </th>
                 <th className="text-left px-2 py-2.5 w-[14%] border-r border-white/15">
                   Jam & Pengupdate
                 </th>
-                <th className="text-center px-1.5 py-2.5 w-[8%] no-print">Aksi</th>
+                <th className="text-center px-1 py-2.5 w-[7%] no-print">Aksi</th>
               </tr>
             </thead>
 
@@ -1638,7 +1836,7 @@ export function DailyReportView({
                 const key = `pin:${item.key}`;
                 const draft = drafts[key] || emptyPinnedDraft(item, defaultBranch);
                 const locked = !isAdmin && tx?.status === 'terverifikasi';
-                const canReset = Boolean(tx && (isAdmin || (!locked && tx.createdBy === currentUserId)));
+                const canReset = Boolean(tx);
                 const isSaving = savingKey === key;
                 const isSaved = savedKey === key;
                 const isCorpPin = item.key === 'pengiriman_corporate';
@@ -1692,7 +1890,7 @@ export function DailyReportView({
                         <div className="leading-tight space-y-0.5">
                           <select
                             disabled={locked}
-                            value={draft.paymentMethod || 'Tunai / Kas'}
+                            value={draft.paymentMethod || (tx ? 'Tunai / Kas' : '')}
                             onChange={(e) => {
                               const nextMethod = e.target.value as PaymentMethod;
                               const nextDraft: RowDraft = {
@@ -1705,13 +1903,16 @@ export function DailyReportView({
                                 nextMethod,
                                 emptyPinnedDraft(item, defaultBranch)
                               );
-                              if (tx) {
+                              if (tx && nextMethod) {
                                 void commitPinnedSlot(item, docId, tx, nextDraft);
                               }
                             }}
                             aria-label={`Metode pembayaran ${item.label}`}
-                            className="w-full py-0.5 text-[10px] font-semibold text-slate-700 bg-transparent focus:outline-none focus:text-[#0040C0] cursor-pointer disabled:cursor-default"
+                            className={`w-full py-0.5 text-[10px] font-semibold bg-transparent focus:outline-none focus:text-[#0040C0] cursor-pointer disabled:cursor-default ${
+                              !(draft.paymentMethod || tx) ? 'text-slate-400' : 'text-slate-700'
+                            }`}
                           >
+                            {!tx && <option value="">Pilih metode</option>}
                             {PAYMENT_METHODS.filter(
                               (m) => m !== 'Tempo Korporat' && m !== 'COD (Bayar di Tujuan)'
                             ).map((m) => (
@@ -1832,7 +2033,12 @@ export function DailyReportView({
                           <input
                             type="text"
                             inputMode="numeric"
-                            disabled={locked}
+                            disabled={locked || !(draft.paymentMethod || tx)}
+                            title={
+                              !(draft.paymentMethod || tx)
+                                ? 'Pilih metode pembayaran terlebih dahulu'
+                                : undefined
+                            }
                             value={formatInputDigits(draft.pemasukan)}
                             placeholder="—"
                             onChange={(e) =>
@@ -1845,10 +2051,12 @@ export function DailyReportView({
                             }
                             onBlur={() => void commitPinnedSlot(item, docId, tx)}
                             onKeyDown={(e) => handlePinnedKeyDown(e, item, docId, tx)}
-                            className={`w-full min-w-0 py-2.5 pl-1 bg-transparent text-right font-mono text-[11px] tabular-nums font-semibold placeholder:text-slate-300 focus:outline-none ${
-                              isCorpPin
-                                ? 'text-amber-700 disabled:text-amber-700/80'
-                                : 'text-[#0040C0] disabled:text-[#0040C0]/80'
+                            className={`w-full min-w-0 py-2.5 pl-1 bg-transparent text-right font-mono text-[11px] tabular-nums font-semibold placeholder:text-slate-300 focus:outline-none disabled:cursor-not-allowed ${
+                              !(draft.paymentMethod || tx)
+                                ? 'bg-slate-50/90 text-slate-400'
+                                : isCorpPin
+                                  ? 'text-amber-700 disabled:text-amber-700/80'
+                                  : 'text-[#0040C0] disabled:text-[#0040C0]/80'
                             }`}
                           />
                         </div>
@@ -1866,7 +2074,17 @@ export function DailyReportView({
                         <input
                           type="text"
                           inputMode="numeric"
-                          disabled={locked || (item.key === 'tikiku' && parseDigits(draft.pemasukan) > 0)}
+                          disabled={
+                            locked ||
+                            (item.key === 'tikiku'
+                              ? parseDigits(draft.pemasukan) > 0
+                              : !(draft.paymentMethod || tx))
+                          }
+                          title={
+                            item.key !== 'tikiku' && !(draft.paymentMethod || tx)
+                              ? 'Pilih metode pembayaran terlebih dahulu'
+                              : undefined
+                          }
                           value={formatInputDigits(draft.pengeluaran)}
                           placeholder="—"
                           onChange={(e) =>
@@ -1879,7 +2097,11 @@ export function DailyReportView({
                           }
                           onBlur={() => void commitPinnedSlot(item, docId, tx)}
                           onKeyDown={(e) => handlePinnedKeyDown(e, item, docId, tx)}
-                          className="w-full min-w-0 py-2.5 pl-1 bg-transparent text-right font-mono text-[11px] tabular-nums font-semibold text-[#DC2626] placeholder:text-slate-300 focus:outline-none disabled:text-[#DC2626]/80"
+                          className={`w-full min-w-0 py-2.5 pl-1 bg-transparent text-right font-mono text-[11px] tabular-nums font-semibold placeholder:text-slate-300 focus:outline-none disabled:cursor-not-allowed ${
+                            item.key !== 'tikiku' && !(draft.paymentMethod || tx)
+                              ? 'bg-slate-50/90 text-slate-400'
+                              : 'text-[#DC2626] disabled:text-[#DC2626]/80'
+                          }`}
                         />
                       </div>
                     </td>
@@ -1945,10 +2167,23 @@ export function DailyReportView({
                       ) : (
                         <input
                           type="text"
-                          disabled={locked}
+                          disabled={
+                            locked ||
+                            !(draft.paymentMethod || tx) ||
+                            (parseDigits(draft.pemasukan) <= 0 &&
+                              parseDigits(draft.pengeluaran) <= 0)
+                          }
+                          title={
+                            !(draft.paymentMethod || tx)
+                              ? 'Pilih metode pembayaran terlebih dahulu'
+                              : parseDigits(draft.pemasukan) <= 0 &&
+                                  parseDigits(draft.pengeluaran) <= 0
+                                ? 'Isi nominal Pemasukan atau Pengeluaran terlebih dahulu'
+                                : undefined
+                          }
                           maxLength={400}
                           value={draft.notes}
-                          placeholder="Isi keterangan..."
+                          placeholder="Isi keterangan"
                           onChange={(e) =>
                             setDraftField(
                               key,
@@ -1959,7 +2194,7 @@ export function DailyReportView({
                           }
                           onBlur={() => void commitPinnedSlot(item, docId, tx)}
                           onKeyDown={(e) => handlePinnedKeyDown(e, item, docId, tx)}
-                          className="w-full px-2.5 py-2.5 bg-transparent text-slate-700 placeholder:text-slate-300 focus:bg-blue-50/70 focus:outline-none focus:ring-1 focus:ring-inset focus:ring-[#0040C0] disabled:bg-slate-50/60 disabled:text-slate-500"
+                          className="w-full px-2.5 py-2.5 bg-transparent text-slate-700 placeholder:text-slate-300 focus:bg-blue-50/70 focus:outline-none focus:ring-1 focus:ring-inset focus:ring-[#0040C0] disabled:bg-slate-50/80 disabled:text-slate-400 disabled:cursor-not-allowed"
                         />
                       )}
                     </td>
@@ -2166,7 +2401,7 @@ export function DailyReportView({
                         )}
                       </td>
                       <td className="px-3 py-2.5 border-r border-slate-100 text-slate-700 text-[11px]">
-                        {tx.notes || (debtBorrow ? 'Tidak ada keterangan penggunaan' : 'Pembayaran / cicilan utang')}
+                        {stripCorpExtraMarker(tx.notes) || (debtBorrow ? 'Tidak ada keterangan penggunaan' : 'Pembayaran / cicilan utang')}
                       </td>
                       <td className="px-2 py-2 border-r border-slate-100 whitespace-nowrap overflow-hidden">
                         <div className="leading-tight min-w-0">
@@ -2222,8 +2457,7 @@ export function DailyReportView({
                 const canEdit =
                   isAdmin ||
                   (!locked && (tx.createdBy === currentUserId || tx.menuId === DAILY_MENU_ID));
-                const canDelete =
-                  isAdmin || (!locked && tx.createdBy === currentUserId);
+                const canDelete = true;
                 const isSaving = savingKey === tx.id;
                 const isSaved = savedKey === tx.id;
                 const isCorpExtra = isCorporateTransaction({
@@ -2421,13 +2655,18 @@ export function DailyReportView({
                         <input
                           type="text"
                           inputMode="numeric"
-                          disabled={!canEdit}
+                          disabled={
+                            !canEdit ||
+                            !draft.description.trim() ||
+                            !draft.category ||
+                            !draft.paymentMethod
+                          }
                           value={formatInputDigits(draft.pemasukan)}
                           placeholder="—"
                           onChange={(e) => setDraftField(tx.id, 'pemasukan', e.target.value)}
                           onBlur={() => void commitExtraRowUpdate(tx)}
                           onKeyDown={(e) => handleExtraKeyDown(e, tx)}
-                          className="w-full min-w-0 py-2.5 pl-1 bg-transparent text-right font-mono text-[11px] tabular-nums font-semibold text-[#0040C0] placeholder:text-slate-300 focus:outline-none disabled:text-[#0040C0]/80"
+                          className="w-full min-w-0 py-2.5 pl-1 bg-transparent text-right font-mono text-[11px] tabular-nums font-semibold text-[#0040C0] placeholder:text-slate-300 focus:outline-none disabled:text-[#0040C0]/80 disabled:cursor-not-allowed"
                         />
                       </div>
                     </td>
@@ -2442,13 +2681,18 @@ export function DailyReportView({
                         <input
                           type="text"
                           inputMode="numeric"
-                          disabled={!canEdit}
+                          disabled={
+                            !canEdit ||
+                            !draft.description.trim() ||
+                            !draft.category ||
+                            !draft.paymentMethod
+                          }
                           value={formatInputDigits(draft.pengeluaran)}
                           placeholder="—"
                           onChange={(e) => setDraftField(tx.id, 'pengeluaran', e.target.value)}
                           onBlur={() => void commitExtraRowUpdate(tx)}
                           onKeyDown={(e) => handleExtraKeyDown(e, tx)}
-                          className="w-full min-w-0 py-2.5 pl-1 bg-transparent text-right font-mono text-[11px] tabular-nums font-semibold text-[#DC2626] placeholder:text-slate-300 focus:outline-none disabled:text-[#DC2626]/80"
+                          className="w-full min-w-0 py-2.5 pl-1 bg-transparent text-right font-mono text-[11px] tabular-nums font-semibold text-[#DC2626] placeholder:text-slate-300 focus:outline-none disabled:text-[#DC2626]/80 disabled:cursor-not-allowed"
                         />
                       </div>
                     </td>
@@ -2456,14 +2700,21 @@ export function DailyReportView({
                     <td className="p-0 border-r border-slate-100">
                       <input
                         type="text"
-                        disabled={!canEdit}
+                        disabled={
+                          !canEdit ||
+                          !draft.description.trim() ||
+                          !draft.category ||
+                          !draft.paymentMethod ||
+                          (parseDigits(draft.pemasukan) <= 0 &&
+                            parseDigits(draft.pengeluaran) <= 0)
+                        }
                         maxLength={400}
                         value={draft.notes}
-                        placeholder="Tambahkan keterangan..."
+                        placeholder="Catatan"
                         onChange={(e) => setDraftField(tx.id, 'notes', e.target.value)}
                         onBlur={() => void commitExtraRowUpdate(tx)}
                         onKeyDown={(e) => handleExtraKeyDown(e, tx)}
-                        className="w-full px-3 py-2.5 bg-transparent text-slate-700 placeholder:text-slate-300 focus:bg-blue-50/60 focus:outline-none focus:ring-1 focus:ring-inset focus:ring-[#0040C0] disabled:text-slate-500"
+                        className="w-full px-3 py-2.5 bg-transparent text-slate-700 placeholder:text-slate-300 focus:bg-blue-50/60 focus:outline-none focus:ring-1 focus:ring-inset focus:ring-[#0040C0] disabled:text-slate-400 disabled:bg-slate-50/70 disabled:cursor-not-allowed"
                       />
                     </td>
 
@@ -2565,9 +2816,23 @@ export function DailyReportView({
                     type="text"
                     maxLength={240}
                     value={newDesc}
-                    onChange={(e) => setNewDesc(e.target.value)}
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      setNewDesc(next);
+                      if (!next.trim()) {
+                        setNewCategory('');
+                        setNewMethod('');
+                        setNewPemasukan('');
+                        setNewPengeluaran('');
+                        setNewNotes('');
+                        if (addingCatFor === 'new') {
+                          setAddingCatFor(null);
+                          setCustomCatDraft('');
+                        }
+                      }
+                    }}
                     onKeyDown={handleNewKeyDown}
-                    placeholder="Tambah baris transaksi lain..."
+                    placeholder="Tambah transaksi baru"
                     className="w-full px-3 py-2.5 bg-white/85 text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-1 focus:ring-inset focus:ring-[#0040C0]"
                   />
                 </td>
@@ -2588,7 +2853,7 @@ export function DailyReportView({
                             setCustomCatDraft('');
                           }
                         }}
-                        placeholder="Kategori baru..."
+                        placeholder="Kategori baru"
                         className="w-full min-w-[70px] px-1.5 py-1 text-[11px] rounded border border-[#0040C0] bg-white focus:outline-none"
                       />
                       <button
@@ -2614,6 +2879,8 @@ export function DailyReportView({
                   ) : (
                     <select
                       value={newCategory}
+                      disabled={addingNew || !newDesc.trim()}
+                      title={!newDesc.trim() ? 'Isi nama pengeluaran / pemasukan terlebih dahulu' : undefined}
                       onChange={(e) => {
                         if (e.target.value === '__NEW_CATEGORY__') {
                           setAddingCatFor('new');
@@ -2622,29 +2889,66 @@ export function DailyReportView({
                         } else if (e.target.value === '__MANAGE_CATEGORIES__') {
                           setShowManageCats(true);
                         } else {
-                          setNewCategory(e.target.value);
+                          const nextCat = e.target.value;
+                          setNewCategory(nextCat);
+                          if (!nextCat) {
+                            setNewMethod('');
+                            setNewPemasukan('');
+                            setNewPengeluaran('');
+                            setNewNotes('');
+                          }
                         }
                       }}
-                      className="w-full px-2.5 pt-2 pb-1 bg-white/85 text-slate-800 focus:bg-white focus:outline-none focus:ring-1 focus:ring-inset focus:ring-[#0040C0] cursor-pointer"
+                      className={`w-full px-2.5 pt-2 pb-1 focus:outline-none focus:ring-1 focus:ring-inset focus:ring-[#0040C0] ${
+                        !newDesc.trim()
+                          ? 'bg-slate-100 text-slate-400 cursor-not-allowed'
+                          : !newCategory
+                            ? 'bg-white/85 text-slate-400 focus:bg-white cursor-pointer'
+                            : 'bg-white/85 text-slate-800 focus:bg-white cursor-pointer'
+                      }`}
                     >
+                      <option value="">Pilih kategori</option>
                       {categoryOptions.map((c) => (
                         <option key={c} value={c}>
                           {c}
                         </option>
                       ))}
-                      <option value="__NEW_CATEGORY__">+ Tambah Kategori Baru...</option>
+                      <option value="__NEW_CATEGORY__">+ Tambah Kategori Baru</option>
                       {onDeleteCustomCategory && customCategories.length > 0 && (
-                        <option value="__MANAGE_CATEGORIES__">Hapus Kategori Tambahan...</option>
+                        <option value="__MANAGE_CATEGORIES__">Hapus Kategori Tambahan</option>
                       )}
                     </select>
                   )}
                   <div className="px-2 pb-1.5 pt-0.5 border-t border-slate-200/70 bg-white/85">
                     <select
                       value={newMethod}
-                      onChange={(e) => setNewMethod(e.target.value)}
+                      disabled={addingNew || !newDesc.trim() || !newCategory}
+                      title={
+                        !newDesc.trim()
+                          ? 'Isi nama pengeluaran / pemasukan terlebih dahulu'
+                          : !newCategory
+                            ? 'Pilih kategori terlebih dahulu'
+                            : undefined
+                      }
+                      onChange={(e) => {
+                        const nextM = e.target.value;
+                        setNewMethod(nextM);
+                        if (!nextM) {
+                          setNewPemasukan('');
+                          setNewPengeluaran('');
+                          setNewNotes('');
+                        }
+                      }}
                       aria-label="Metode pembayaran baris baru"
-                      className="w-full py-0.5 text-[10px] font-semibold text-slate-700 bg-transparent focus:outline-none focus:text-[#0040C0] cursor-pointer"
+                      className={`w-full py-0.5 text-[10px] font-semibold bg-transparent focus:outline-none focus:text-[#0040C0] ${
+                        !newDesc.trim() || !newCategory
+                          ? 'text-slate-400 cursor-not-allowed'
+                          : !newMethod
+                            ? 'text-slate-400 cursor-pointer'
+                            : 'text-slate-700 cursor-pointer'
+                      }`}
                     >
+                      <option value="">Pilih metode</option>
                       {PAYMENT_METHODS.map((pm) => (
                         <option key={pm} value={pm}>
                           {pm}
@@ -2654,7 +2958,13 @@ export function DailyReportView({
                   </div>
                 </td>
                 <td className="p-0 border-r border-slate-200">
-                  <div className="flex items-center px-2 bg-white/85 focus-within:bg-white focus-within:ring-1 focus-within:ring-inset focus-within:ring-[#0040C0]">
+                  <div
+                    className={`flex items-center px-2 ${
+                      !newDesc.trim() || !newCategory || !newMethod
+                        ? 'bg-slate-100/90'
+                        : 'bg-white/85 focus-within:bg-white focus-within:ring-1 focus-within:ring-inset focus-within:ring-[#0040C0]'
+                    }`}
+                  >
                     <span
                       className={`font-mono text-[11px] font-semibold shrink-0 select-none ${
                         parseDigits(newPemasukan) > 0 ? 'text-[#0040C0]' : 'text-slate-300'
@@ -2665,19 +2975,36 @@ export function DailyReportView({
                     <input
                       type="text"
                       inputMode="numeric"
+                      disabled={addingNew || !newDesc.trim() || !newCategory || !newMethod}
+                      title={
+                        !newDesc.trim()
+                          ? 'Isi nama pengeluaran / pemasukan terlebih dahulu'
+                          : !newCategory
+                            ? 'Pilih kategori terlebih dahulu'
+                            : !newMethod
+                              ? 'Pilih metode pembayaran terlebih dahulu'
+                              : undefined
+                      }
                       value={formatInputDigits(newPemasukan)}
                       onChange={(e) => {
                         setNewPemasukan(e.target.value);
                         if (parseDigits(e.target.value) > 0) setNewPengeluaran('');
+                        else if (parseDigits(newPengeluaran) <= 0) setNewNotes('');
                       }}
                       onKeyDown={handleNewKeyDown}
                       placeholder="0"
-                      className="w-full min-w-0 py-2.5 pl-1 bg-transparent text-right font-mono text-[11px] tabular-nums font-semibold text-[#0040C0] placeholder:text-slate-300 focus:outline-none"
+                      className="w-full min-w-0 py-2.5 pl-1 bg-transparent text-right font-mono text-[11px] tabular-nums font-semibold text-[#0040C0] placeholder:text-slate-300 focus:outline-none disabled:text-slate-400 disabled:cursor-not-allowed"
                     />
                   </div>
                 </td>
                 <td className="p-0 border-r border-slate-200">
-                  <div className="flex items-center px-2 bg-white/85 focus-within:bg-white focus-within:ring-1 focus-within:ring-inset focus-within:ring-[#DC2626]">
+                  <div
+                    className={`flex items-center px-2 ${
+                      !newDesc.trim() || !newCategory || !newMethod
+                        ? 'bg-slate-100/90'
+                        : 'bg-white/85 focus-within:bg-white focus-within:ring-1 focus-within:ring-inset focus-within:ring-[#DC2626]'
+                    }`}
+                  >
                     <span
                       className={`font-mono text-[11px] font-semibold shrink-0 select-none ${
                         parseDigits(newPengeluaran) > 0 ? 'text-[#DC2626]' : 'text-slate-300'
@@ -2688,14 +3015,25 @@ export function DailyReportView({
                     <input
                       type="text"
                       inputMode="numeric"
+                      disabled={addingNew || !newDesc.trim() || !newCategory || !newMethod}
+                      title={
+                        !newDesc.trim()
+                          ? 'Isi nama pengeluaran / pemasukan terlebih dahulu'
+                          : !newCategory
+                            ? 'Pilih kategori terlebih dahulu'
+                            : !newMethod
+                              ? 'Pilih metode pembayaran terlebih dahulu'
+                              : undefined
+                      }
                       value={formatInputDigits(newPengeluaran)}
                       onChange={(e) => {
                         setNewPengeluaran(e.target.value);
                         if (parseDigits(e.target.value) > 0) setNewPemasukan('');
+                        else if (parseDigits(newPemasukan) <= 0) setNewNotes('');
                       }}
                       onKeyDown={handleNewKeyDown}
                       placeholder="0"
-                      className="w-full min-w-0 py-2.5 pl-1 bg-transparent text-right font-mono text-[11px] tabular-nums font-semibold text-[#DC2626] placeholder:text-slate-300 focus:outline-none"
+                      className="w-full min-w-0 py-2.5 pl-1 bg-transparent text-right font-mono text-[11px] tabular-nums font-semibold text-[#DC2626] placeholder:text-slate-300 focus:outline-none disabled:text-slate-400 disabled:cursor-not-allowed"
                     />
                   </div>
                 </td>
@@ -2703,11 +3041,25 @@ export function DailyReportView({
                   <input
                     type="text"
                     maxLength={400}
+                    disabled={
+                      addingNew ||
+                      !newDesc.trim() ||
+                      !newCategory ||
+                      !newMethod ||
+                      (parseDigits(newPemasukan) <= 0 && parseDigits(newPengeluaran) <= 0)
+                    }
+                    title={
+                      !newDesc.trim() || !newCategory || !newMethod
+                        ? 'Lengkapi uraian, kategori, dan metode pembayaran terlebih dahulu'
+                        : parseDigits(newPemasukan) <= 0 && parseDigits(newPengeluaran) <= 0
+                          ? 'Isi nominal Pemasukan atau Pengeluaran terlebih dahulu'
+                          : undefined
+                    }
                     value={newNotes}
                     onChange={(e) => setNewNotes(e.target.value)}
                     onKeyDown={handleNewKeyDown}
-                    placeholder="Keterangan singkat..."
-                    className="w-full px-3 py-2.5 bg-white/85 text-slate-700 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-1 focus:ring-inset focus:ring-[#0040C0]"
+                    placeholder="Keterangan"
+                    className="w-full px-3 py-2.5 bg-white/85 text-slate-700 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-1 focus:ring-inset focus:ring-[#0040C0] disabled:bg-slate-100/90 disabled:text-slate-400 disabled:cursor-not-allowed"
                   />
                 </td>
                 <td className="px-2 py-2 border-r border-slate-200 text-[11px] font-medium text-slate-500">
@@ -2730,7 +3082,7 @@ export function DailyReportView({
               <tr className="bg-slate-100 border-t-2 border-slate-300 font-bold text-slate-900">
                 <td
                   colSpan={3}
-                  className="px-3 py-3 text-right uppercase tracking-wide text-[11px] text-slate-600 border-r border-slate-200"
+                  className="px-3 py-3 text-right uppercase tracking-wide text-[11px] text-slate-600 border-r border-slate-200 align-middle"
                 >
                   <MarqueeText>Total Harian ({formatDateID(selectedDate)})</MarqueeText>
                 </td>
@@ -2740,13 +3092,8 @@ export function DailyReportView({
                     <span className="text-right">{totals.pemasukan.toLocaleString('id-ID')}</span>
                   </div>
                   {totals.pinjamanMasuk > 0 && (
-                    <div className="mt-1 pt-1 border-t border-slate-200/90 space-y-0.5 text-[10px] font-sans leading-tight text-right">
-                      <div className="text-[#BE123C] font-semibold tabular-nums">
-                        + Pinj. {formatRupiah(totals.pinjamanMasuk)}
-                      </div>
-                      <div className="text-slate-900 font-bold tabular-nums">
-                        Total {formatRupiah(totals.totalKasMasuk)}
-                      </div>
+                    <div className="mt-1 pt-1 border-t border-slate-200/90 text-[10px] font-sans text-[#BE123C] font-semibold text-right tabular-nums">
+                      Pinjaman {formatRupiah(totals.pinjamanMasuk)}
                     </div>
                   )}
                 </td>
@@ -2761,130 +3108,67 @@ export function DailyReportView({
                     </div>
                   )}
                 </td>
-                <td colSpan={3} className="px-3 py-2.5 text-left text-[11px] align-middle">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 leading-snug max-w-md">
-                    <div
-                      className="flex items-center justify-between gap-2 whitespace-nowrap"
-                      title={`Masuk ${formatRupiah(totals.tunaiIn)} − Keluar ${formatRupiah(totals.tunaiOut)}`}
-                    >
-                      <span className="font-sans font-medium text-slate-500">Saldo Tunai</span>
+                <td colSpan={3} className="px-2.5 py-2.5 text-left text-[10.5px] align-middle">
+                  <div className="grid grid-cols-1 xl:grid-cols-2 gap-x-3 gap-y-1 leading-snug">
+                    <div className="flex items-center justify-between gap-2 min-w-0">
+                      <span className="font-sans font-medium text-slate-500 leading-tight">Saldo Tunai</span>
                       <span
-                        className={`font-mono font-bold tabular-nums ${
+                        className={`font-mono font-bold tabular-nums shrink-0 ${
                           totals.saldoTunai >= 0 ? 'text-emerald-700' : 'text-[#DC2626]'
                         }`}
                       >
                         {formatRupiah(totals.saldoTunai)}
                       </span>
                     </div>
-                    <div
-                      className="flex items-center justify-between gap-2 whitespace-nowrap"
-                      title={`Tf ${formatRupiah(totals.nonTunaiTransfer)} + QRIS ${formatRupiah(totals.nonTunaiQris)}${totals.nonTunaiOut > 0 ? ` − Keluar ${formatRupiah(totals.nonTunaiOut)}` : ''}`}
-                    >
-                      <span className="font-sans font-medium text-slate-500">Non-Tunai</span>
-                      <span className="font-mono font-bold tabular-nums text-indigo-900">
+                    <div className="flex items-center justify-between gap-2 min-w-0">
+                      <span className="font-sans font-medium text-slate-500 leading-tight">Non-Tunai</span>
+                      <span
+                        className={`font-mono font-bold tabular-nums shrink-0 ${
+                          totals.saldoNonTunai >= 0 ? 'text-indigo-900' : 'text-[#DC2626]'
+                        }`}
+                      >
                         {formatRupiah(totals.saldoNonTunai)}
                       </span>
                     </div>
-                    <div
-                      className="flex items-center justify-between gap-2 whitespace-nowrap"
-                      title="Total kas (Saldo Tunai + Saldo Non-Tunai)"
-                    >
-                      <span className="font-sans font-bold text-slate-800">Total Saldo Kas</span>
+                    <div className="flex items-center justify-between gap-2 min-w-0">
+                      <span className="font-sans font-bold text-slate-800 leading-tight">Total Saldo Kas</span>
                       <span
-                        className={`font-mono font-extrabold tabular-nums ${
-                          totals.saldo >= 0 ? 'text-emerald-700' : 'text-[#DC2626]'
+                        className={`font-mono font-bold tabular-nums shrink-0 ${
+                          totals.saldo >= 0 ? 'text-slate-900' : 'text-[#DC2626]'
                         }`}
                       >
                         {formatRupiah(totals.saldo)}
                       </span>
                     </div>
                     {totals.pinjamanMasuk > 0 && (
-                      <div
-                        className="flex items-center justify-between gap-2 whitespace-nowrap"
-                        title="Pinjaman masuk hari ini"
-                      >
-                        <span className="font-sans font-medium text-rose-700">Pinjaman</span>
-                        <span className="font-mono font-bold tabular-nums text-[#BE123C]">
+                      <div className="flex items-center justify-between gap-2 min-w-0">
+                        <span className="font-sans font-semibold text-[#BE123C] leading-tight">Pinjaman</span>
+                        <span className="font-mono font-bold tabular-nums shrink-0 text-[#BE123C]">
                           {formatRupiah(totals.pinjamanMasuk)}
                         </span>
                       </div>
                     )}
-                    <div
-                      className="flex items-center justify-between gap-2 whitespace-nowrap"
-                      title="Piutang Corporate belum dibayar"
-                    >
-                      <span className="font-sans font-medium text-amber-800">Piutang Corp</span>
-                      <span className="font-mono font-bold tabular-nums text-amber-700">
+                    <div className="flex items-center justify-between gap-2 min-w-0">
+                      <span className="font-sans font-medium text-amber-800 leading-tight">Piutang Corp</span>
+                      <span className="font-mono font-bold tabular-nums shrink-0 text-amber-700">
                         {formatRupiah(totals.corporateUnpaid)}
                       </span>
                     </div>
-                    <div
-                      className="flex items-center justify-between gap-2 whitespace-nowrap"
-                      title="Piutang COD menunggu paket sampai"
-                    >
-                      <span className="font-sans font-medium text-teal-800">Piutang COD</span>
-                      <span className="font-mono font-bold tabular-nums text-teal-700">
+                    <div className="flex items-center justify-between gap-2 min-w-0">
+                      <span className="font-sans font-medium text-teal-800 leading-tight">Piutang COD</span>
+                      <span className="font-mono font-bold tabular-nums shrink-0 text-teal-700">
                         {formatRupiah(totals.codUnpaid)}
                       </span>
                     </div>
                     {totals.pembayaranUtang > 0 && (
-                      <div
-                        className="flex items-center justify-between gap-2 whitespace-nowrap"
-                        title="Pembayaran/cicilan utang hari ini"
-                      >
-                        <span className="font-sans font-medium text-emerald-700">Bayar Utang</span>
-                        <span className="font-mono font-bold tabular-nums text-emerald-700">
+                      <div className="flex items-center justify-between gap-2 min-w-0">
+                        <span className="font-sans font-semibold text-emerald-700 leading-tight">Bayar Utang</span>
+                        <span className="font-mono font-bold tabular-nums shrink-0 text-emerald-700">
                           {formatRupiah(totals.pembayaranUtang)}
                         </span>
                       </div>
                     )}
                   </div>
-                </td>
-              </tr>
-              <tr className="bg-emerald-50/90 border-t border-emerald-200">
-                <td
-                  colSpan={8}
-                  className="px-4 py-2 text-center text-[11px] font-semibold text-emerald-900"
-                >
-                  {totals.pinjamanMasuk > 0 ? (
-                    <>
-                      Rekonsiliasi Balance: Pemasukan Usaha{' '}
-                      <span className="font-mono font-bold">{formatRupiah(totals.pemasukan)}</span>
-                      {' + Pinjaman '}
-                      <span className="font-mono font-bold">{formatRupiah(totals.pinjamanMasuk)}</span>
-                      {' − Pengeluaran '}
-                      <span className="font-mono font-bold">{formatRupiah(totals.pengeluaran)}</span>
-                      {' = Saldo Kas '}
-                      <span className="font-mono font-bold">{formatRupiah(totals.saldo)}</span>
-                      {'  |  Tunai '}
-                      <span className="font-mono font-bold">{formatRupiah(totals.saldoTunai)}</span>
-                      {' + Non-Tunai '}
-                      <span className="font-mono font-bold">{formatRupiah(totals.saldoNonTunai)}</span>
-                      {' = '}
-                      <span className="font-mono font-bold">
-                        {formatRupiah(totals.saldoTunai + totals.saldoNonTunai)}
-                      </span>
-                      {totals.isBalanced ? ' ✓' : ' !'}
-                    </>
-                  ) : (
-                    <>
-                      Rekonsiliasi Balance: Pemasukan{' '}
-                      <span className="font-mono font-bold">{formatRupiah(totals.pemasukan)}</span>
-                      {' − Pengeluaran '}
-                      <span className="font-mono font-bold">{formatRupiah(totals.pengeluaran)}</span>
-                      {' = Saldo Kas '}
-                      <span className="font-mono font-bold">{formatRupiah(totals.saldo)}</span>
-                      {'  |  Tunai '}
-                      <span className="font-mono font-bold">{formatRupiah(totals.saldoTunai)}</span>
-                      {' + Non-Tunai '}
-                      <span className="font-mono font-bold">{formatRupiah(totals.saldoNonTunai)}</span>
-                      {' = '}
-                      <span className="font-mono font-bold">
-                        {formatRupiah(totals.saldoTunai + totals.saldoNonTunai)}
-                      </span>
-                      {totals.isBalanced ? ' ✓' : ' !'}
-                    </>
-                  )}
                 </td>
               </tr>
             </tfoot>
@@ -3089,7 +3373,7 @@ export function DailyReportView({
           onDeleteCategory={async (name) => {
             await onDeleteCustomCategory(name);
             if (newCategory.trim().toLowerCase() === name.trim().toLowerCase()) {
-              setNewCategory(DAILY_EXTRA_CATEGORIES[0]);
+              setNewCategory('');
             }
           }}
           onClose={() => setShowManageCats(false)}

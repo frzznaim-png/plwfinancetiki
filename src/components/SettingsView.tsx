@@ -32,8 +32,10 @@ import { useAuth } from '../context/AuthContext';
 import { InitialsAvatar } from './UserAvatarChip';
 import { MarqueeText } from './MarqueeText';
 import { getActiveHolidayTheme } from '../lib/holidayTheme';
+import { ThemePreviewPanel } from './ThemePreviewPanel';
 import type { LiveWeatherState } from '../hooks/useLiveWeatherClock';
 import type { PaymentMethod } from '../types/finance';
+import { KARYAWAN_ALLOWED_ROUTES, NAV_ITEMS } from './Sidebar';
 import {
   exportFullBackupServer,
   restoreFullBackupServer,
@@ -91,7 +93,21 @@ export function SettingsView({
   } = useAuth();
 
   const holidayTheme = getActiveHolidayTheme();
-  const [activeTab, setActiveTab] = useState<SettingsTab>('profil');
+  const [activeTab, setActiveTab] = useState<SettingsTab>(() => {
+    try {
+      if (window.sessionStorage.getItem('tiki:open-theme-review') === '1') {
+        return 'preferensi';
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+    return 'profil';
+  });
+  useEffect(() => {
+    const openReview = () => setActiveTab('preferensi');
+    window.addEventListener('tiki:open-theme-review', openReview);
+    return () => window.removeEventListener('tiki:open-theme-review', openReview);
+  }, []);
   const [smtpConfigured, setSmtpConfigured] = useState<boolean | null>(null);
   const [sessionIdleHours, setSessionIdleHours] = useState(6);
   const [exportingBackup, setExportingBackup] = useState(false);
@@ -226,7 +242,9 @@ export function SettingsView({
     notify(
       res.reconciled
         ? `Google (${res.email || 'terverifikasi'}), Gmail & Cloud Firestore tersinkron (${res.reconciled.pushedCount} akun).`
-        : `Akun Gmail & Cloud Firestore (${res.email || 'terverifikasi'}) sudah tersinkron.`
+        : res.cloudAdminMissing
+          ? `Gmail & Cloud Firestore (${res.email || 'terverifikasi'}) sudah terhubung. Input transaksi aktif; sinkron semua akun menunggu izin Admin Cloud.`
+          : `Akun Gmail & Cloud Firestore (${res.email || 'terverifikasi'}) sudah tersinkron.`
     );
   };
 
@@ -808,113 +826,117 @@ export function SettingsView({
 
       {/* TAB: PREFERENSI */}
       {activeTab === 'preferensi' && (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-          <div className="lg:col-span-2 bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-5 shadow-xs">
-            <div className="border-b border-slate-100 pb-3">
-              <h3 className="text-sm font-bold text-slate-900">Preferensi Kerja Harian</h3>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Sesuaikan perilaku default akun Anda pada aplikasi.
-              </p>
-            </div>
+        <div className="space-y-5">
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+            <div className="lg:col-span-2 bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-5 shadow-xs">
+              <div className="border-b border-slate-100 pb-3">
+                <h3 className="text-sm font-bold text-slate-900">Preferensi Kerja Harian</h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Sesuaikan perilaku default akun Anda pada aplikasi.
+                </p>
+              </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                Metode Pembayaran Default
-              </label>
-              <select
-                value={defaultPaymentMethod}
-                onChange={(e) => setDefaultPaymentMethod(e.target.value as PaymentMethod)}
-                className="w-full sm:max-w-xs px-3.5 py-2.5 text-sm rounded-lg border border-slate-300 bg-white focus:border-[#0040C0] focus:ring-2 focus:ring-[#0040C0]/15 focus:outline-none"
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  Metode Pembayaran Default
+                </label>
+                <select
+                  value={defaultPaymentMethod}
+                  onChange={(e) => setDefaultPaymentMethod(e.target.value as PaymentMethod)}
+                  className="w-full sm:max-w-xs px-3.5 py-2.5 text-sm rounded-lg border border-slate-300 bg-white focus:border-[#0040C0] focus:ring-2 focus:ring-[#0040C0]/15 focus:outline-none"
+                >
+                  {PAYMENT_METHODS.map((pm) => (
+                    <option key={pm} value={pm}>
+                      {pm}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="space-y-3 pt-1">
+                <label className="flex items-start justify-between gap-4 p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 cursor-pointer">
+                  <div>
+                    <p className="text-xs font-bold text-slate-900">
+                      Sinkronisasi Corporate ke Catatan Harian
+                    </p>
+                    <p className="text-[11px] text-slate-600 mt-0.5">
+                      Setiap kiriman dari menu Pengiriman Corporate terkunci di Catatan / Notes Harian dalam format Pengiriman Corporate Perusahaan ... Resi ... sebesar Rp ... dan kiriman COD dalam format Pengiriman COD Tujuan ... Resi ... sebesar Rp ...
+                    </p>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={autoSyncCorporateNotes}
+                    onChange={(e) => setAutoSyncCorporateNotes(e.target.checked)}
+                    className="mt-0.5 w-4 h-4 accent-[#0040C0] shrink-0"
+                  />
+                </label>
+
+                <label className="flex items-start justify-between gap-4 p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 cursor-pointer">
+                  <div>
+                    <p className="text-xs font-bold text-slate-900">
+                      Tema Dinamis Mengikuti Cuaca &amp; Hari Besar
+                    </p>
+                    <p className="text-[11px] text-slate-600 mt-0.5">
+                      Menyesuaikan nuansa visual aplikasi berdasarkan cuaca lokasi akun dan momentum hari besar nasional/keagamaan.
+                    </p>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={weatherThemeEnabled}
+                    onChange={(e) => setWeatherThemeEnabled(e.target.checked)}
+                    className="mt-0.5 w-4 h-4 accent-[#0040C0] shrink-0"
+                  />
+                </label>
+              </div>
+
+              <button
+                type="button"
+                disabled={savingPrefs}
+                onClick={() => void handleSavePrefs()}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#0040C0] hover:bg-[#002B7F] disabled:opacity-60 text-white text-xs font-bold cursor-pointer transition-colors"
               >
-                {PAYMENT_METHODS.map((pm) => (
-                  <option key={pm} value={pm}>
-                    {pm}
-                  </option>
-                ))}
-              </select>
+                {savingPrefs ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
+                Simpan Preferensi
+              </button>
             </div>
 
-            <div className="space-y-3 pt-1">
-              <label className="flex items-start justify-between gap-4 p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 cursor-pointer">
-                <div>
-                  <p className="text-xs font-bold text-slate-900">
-                    Sinkronisasi Corporate ke Catatan Harian
-                  </p>
-                  <p className="text-[11px] text-slate-600 mt-0.5">
-                    Setiap kiriman dari menu Pengiriman Corporate terkunci di Catatan / Notes Harian dalam format Pengiriman Corporate Perusahaan ... Resi ... sebesar Rp ... dan kiriman COD dalam format Pengiriman COD Tujuan ... Resi ... sebesar Rp ...
-                  </p>
+            <div className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-4 shadow-xs">
+              <h3 className="text-sm font-bold text-slate-900 border-b border-slate-100 pb-3">
+                Konteks Tema &amp; Lokasi Saat Ini
+              </h3>
+              <div className="space-y-3 text-xs text-slate-700">
+                <div className="flex items-start gap-2.5">
+                  <CalendarDays className="w-4 h-4 text-[#0040C0] shrink-0 mt-0.5" />
+                  <div>
+                    <p className="font-bold text-slate-900">Tema Hari Besar Aktif</p>
+                    <p className="text-slate-600">{holidayTheme.title}</p>
+                  </div>
                 </div>
-                <input
-                  type="checkbox"
-                  checked={autoSyncCorporateNotes}
-                  onChange={(e) => setAutoSyncCorporateNotes(e.target.checked)}
-                  className="mt-0.5 w-4 h-4 accent-[#0040C0] shrink-0"
-                />
-              </label>
-
-              <label className="flex items-start justify-between gap-4 p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 cursor-pointer">
-                <div>
-                  <p className="text-xs font-bold text-slate-900">
-                    Tema Dinamis Mengikuti Cuaca & Hari Besar
-                  </p>
-                  <p className="text-[11px] text-slate-600 mt-0.5">
-                    Menyesuaikan nuansa visual aplikasi berdasarkan cuaca lokasi akun dan momentum hari besar nasional/keagamaan.
-                  </p>
+                <div className="flex items-start gap-2.5">
+                  <CloudSun className="w-4 h-4 text-[#0040C0] shrink-0 mt-0.5" />
+                  <div>
+                    <p className="font-bold text-slate-900">Cuaca &amp; Lokasi Live</p>
+                    <p className="text-slate-600">
+                      {liveWeather.location.city}
+                      {liveWeather.location.region ? `, ${liveWeather.location.region}` : ''}
+                      {liveWeather.weather
+                        ? ` · ${liveWeather.weather.tempC}°C (${liveWeather.descriptor.label})`
+                        : ''}
+                    </p>
+                  </div>
                 </div>
-                <input
-                  type="checkbox"
-                  checked={weatherThemeEnabled}
-                  onChange={(e) => setWeatherThemeEnabled(e.target.checked)}
-                  className="mt-0.5 w-4 h-4 accent-[#0040C0] shrink-0"
-                />
-              </label>
-            </div>
-
-            <button
-              type="button"
-              disabled={savingPrefs}
-              onClick={() => void handleSavePrefs()}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#0040C0] hover:bg-[#002B7F] disabled:opacity-60 text-white text-xs font-bold cursor-pointer transition-colors"
-            >
-              {savingPrefs ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
-              Simpan Preferensi
-            </button>
-          </div>
-
-          <div className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-4 shadow-xs">
-            <h3 className="text-sm font-bold text-slate-900 border-b border-slate-100 pb-3">
-              Konteks Tema & Lokasi Saat Ini
-            </h3>
-            <div className="space-y-3 text-xs text-slate-700">
-              <div className="flex items-start gap-2.5">
-                <CalendarDays className="w-4 h-4 text-[#0040C0] shrink-0 mt-0.5" />
-                <div>
-                  <p className="font-bold text-slate-900">Tema Hari Besar Aktif</p>
-                  <p className="text-slate-600">{holidayTheme.title}</p>
-                </div>
-              </div>
-              <div className="flex items-start gap-2.5">
-                <CloudSun className="w-4 h-4 text-[#0040C0] shrink-0 mt-0.5" />
-                <div>
-                  <p className="font-bold text-slate-900">Cuaca & Lokasi Live</p>
-                  <p className="text-slate-600">
-                    {liveWeather.location.city}
-                    {liveWeather.location.region ? `, ${liveWeather.location.region}` : ''}
-                    {liveWeather.weather
-                      ? ` · ${liveWeather.weather.tempC}°C (${liveWeather.descriptor.label})`
-                      : ''}
-                  </p>
-                </div>
-              </div>
-              <div className="flex items-start gap-2.5">
-                <Building2 className="w-4 h-4 text-[#0040C0] shrink-0 mt-0.5" />
-                <div>
-                  <p className="font-bold text-slate-900">Unit Kerja</p>
-                  <p className="text-slate-600">PT. TIKI IRHANA BERKAH · {sessionUser.branch}</p>
+                <div className="flex items-start gap-2.5">
+                  <Building2 className="w-4 h-4 text-[#0040C0] shrink-0 mt-0.5" />
+                  <div>
+                    <p className="font-bold text-slate-900">Unit Kerja</p>
+                    <p className="text-slate-600">PT. TIKI IRHANA BERKAH · {sessionUser.branch}</p>
+                  </div>
                 </div>
               </div>
             </div>
           </div>
+
+          {(isDirektur || isAdmin) && <ThemePreviewPanel onToast={onToast} />}
         </div>
       )}
 
@@ -946,26 +968,17 @@ export function SettingsView({
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
-            {[
-              { key: 'daily', label: 'Laporan Harian', always: true },
-              { key: 'corporate', label: 'Pengiriman Corporate', always: true },
-              { key: 'cod', label: 'Pengiriman COD', always: true },
-              { key: 'utang', label: 'Utang', always: true },
-              { key: 'dashboard', label: 'Dasbor Keuangan', always: isDirektur || isAdmin },
-              { key: 'sub_agen', label: 'Rekap Sub Agen', always: isDirektur || isAdmin },
-              { key: 'khusus', label: 'Keuangan Khusus', always: isDirektur || isAdmin },
-              { key: 'monthly', label: 'Rekap Bulanan', always: isDirektur || isAdmin },
-              { key: 'annual', label: 'Rekap Tahunan', always: isDirektur || isAdmin },
-            ].map((item) => {
+            {NAV_ITEMS.map((item) => {
+              const alwaysOpen = KARYAWAN_ALLOWED_ROUTES.has(item.route) || isDirektur || isAdmin;
               const allowed =
-                item.always ||
+                alwaysOpen ||
                 Boolean(
                   Array.isArray(sessionUser.allowedMenus) &&
-                    sessionUser.allowedMenus.includes(item.key as never)
+                    sessionUser.allowedMenus.includes(item.route as never)
                 );
               return (
                 <div
-                  key={item.key}
+                  key={item.route}
                   className={`p-3 rounded-xl border flex items-center justify-between gap-2 ${
                     allowed
                       ? 'bg-emerald-50/60 border-emerald-200 text-emerald-950'

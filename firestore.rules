@@ -30,7 +30,7 @@ service cloud.firestore {
     function isBootstrapAdmin() {
       return isVerified()
         && request.auth.token.email is string
-        && request.auth.token.email.lower() in ['frzznaim@gmail.com', 'frzzberkas@gmail.com'];
+        && request.auth.token.email.lower() in ['frzznaim@gmail.com', 'frzzberkas@gmail.com', 'frzzundip@gmail.com'];
     }
 
     function isAdmin() {
@@ -175,6 +175,33 @@ service cloud.firestore {
         && (!('updatedByName' in data) || (data.updatedByName is string && data.updatedByName.size() >= 1 && data.updatedByName.size() <= 100))
         && (!('updatedTz' in data) || (data.updatedTz is string && data.updatedTz.size() <= 20))
         && (!('updatedTzId' in data) || (data.updatedTzId is string && data.updatedTzId.size() <= 64))
+        && (!('vaultSourceBucket' in data) || data.vaultSourceBucket in ['tunai_penjualan', 'sedekah', 'lainnya'])
+        && (!('vaultSourceCategory' in data) || (data.vaultSourceCategory is string && data.vaultSourceCategory.size() <= 60))
+        && (!('vaultEntryId' in data) || (data.vaultEntryId is string && data.vaultEntryId.size() <= 128 && (data.vaultEntryId.size() == 0 || data.vaultEntryId.matches('^[a-zA-Z0-9_\\-]+$'))))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidVaultEntry(data) {
+      return data.id is string && data.id.size() >= 1 && data.id.size() <= 128 && data.id.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.bucket in ['tunai_penjualan', 'sedekah', 'lainnya']
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 60
+        && data.direction in ['masuk', 'keluar']
+        && data.amount is number && data.amount > 0 && data.amount <= 999999999999
+        && data.date is string && data.date.size() == 10 && data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.year is number && data.year >= 2000 && data.year <= 2100
+        && data.month is number && data.month >= 1 && data.month <= 12
+        && data.description is string && data.description.size() >= 1 && data.description.size() <= 240
+        && data.notes is string && data.notes.size() <= 400
+        && data.source in ['manual', 'pinjaman', 'bayar_pinjaman', 'setoran_harian']
+        && (!('linkedDebtId' in data) || (data.linkedDebtId is string && data.linkedDebtId.size() <= 128 && (data.linkedDebtId.size() == 0 || data.linkedDebtId.matches('^[a-zA-Z0-9_\\-]+$'))))
+        && (!('linkedPaymentId' in data) || (data.linkedPaymentId is string && data.linkedPaymentId.size() <= 128 && (data.linkedPaymentId.size() == 0 || data.linkedPaymentId.matches('^[a-zA-Z0-9_\\-]+$'))))
+        && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 && data.createdBy.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 100
+        && (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 && data.updatedBy.matches('^[a-zA-Z0-9_\\-]+$')))
+        && (!('updatedByName' in data) || (data.updatedByName is string && data.updatedByName.size() >= 1 && data.updatedByName.size() <= 100))
+        && (!('updatedTz' in data) || (data.updatedTz is string && data.updatedTz.size() <= 20))
+        && (!('updatedTzId' in data) || (data.updatedTzId is string && data.updatedTzId.size() <= 64))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -186,6 +213,7 @@ service cloud.firestore {
         && (data.customKhususCategories.size() == 0 || (data.customKhususCategories[0] is string && data.customKhususCategories[0].size() >= 1 && data.customKhususCategories[0].size() <= 60))
         && data.customSubAgens is list && data.customSubAgens.size() <= 50
         && (data.customSubAgens.size() == 0 || (data.customSubAgens[0] is string && data.customSubAgens[0].size() >= 1 && data.customSubAgens[0].size() <= 60))
+        && (!('customVaultCategories' in data) || (data.customVaultCategories is list && data.customVaultCategories.size() <= 50 && (data.customVaultCategories.size() == 0 || (data.customVaultCategories[0] is string && data.customVaultCategories[0].size() >= 1 && data.customVaultCategories[0].size() <= 60))))
         && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 && data.updatedBy.matches('^[a-zA-Z0-9_\\-]+$')
         && data.updatedAt is timestamp;
     }
@@ -412,7 +440,7 @@ service cloud.firestore {
         && (!('updatedBy' in incoming()) || incoming().updatedBy == request.auth.uid || ('restoredBy' in incoming() && incoming().restoredBy == request.auth.uid))
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
-        && (incoming().menuId in ['laporan-harian', 'keuangan-khusus', 'corporate'] || exists(/databases/$(database)/documents/menus/$(incoming().menuId)))
+        && (incoming().menuId in ['laporan-harian', 'keuangan-khusus', 'corporate', 'cod'] || exists(/databases/$(database)/documents/menus/$(incoming().menuId)))
         && (isAdmin() || incoming().status in ['tercatat', 'pending']);
 
       allow update: if isActiveStaff()
@@ -423,20 +451,18 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (!('updatedBy' in incoming()) || incoming().updatedBy == request.auth.uid)
-        && (incoming().menuId == existing().menuId || incoming().menuId in ['laporan-harian', 'keuangan-khusus', 'corporate'] || exists(/databases/$(database)/documents/menus/$(incoming().menuId)))
+        && (incoming().menuId == existing().menuId || incoming().menuId in ['laporan-harian', 'keuangan-khusus', 'corporate', 'cod'] || exists(/databases/$(database)/documents/menus/$(incoming().menuId)))
         && (
           (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['menuId', 'type', 'date', 'year', 'month', 'referenceNo', 'category', 'description', 'amount', 'branch', 'paymentMethod', 'status', 'notes', 'companyId', 'resi', 'refNo', 'puNo', 'recipient', 'destination', 'serviceType', 'weightKg', 'pcs', 'grossCost', 'surcharge', 'packing', 'insurance', 'disc5', 'disc10', 'updatedBy', 'updatedByName', 'updatedTz', 'updatedTzId', 'updatedAt'])) ||
           (
-            (existing().createdBy == request.auth.uid || existing().menuId == 'laporan-harian')
+            (existing().createdBy == request.auth.uid || existing().menuId in ['laporan-harian', 'keuangan-khusus', 'corporate', 'cod'])
             && existing().status != 'terverifikasi'
             && incoming().status in ['tercatat', 'pending']
             && incoming().diff(existing()).affectedKeys().hasOnly(['type', 'date', 'year', 'month', 'referenceNo', 'category', 'description', 'amount', 'branch', 'paymentMethod', 'status', 'notes', 'companyId', 'resi', 'refNo', 'puNo', 'recipient', 'destination', 'serviceType', 'weightKg', 'pcs', 'grossCost', 'surcharge', 'packing', 'insurance', 'disc5', 'disc10', 'updatedBy', 'updatedByName', 'updatedTz', 'updatedTzId', 'updatedAt'])
           )
         );
 
-      allow delete: if isActiveStaff()
-        && isValidId(transactionId)
-        && (isAdmin() || (existing().createdBy == request.auth.uid && existing().status != 'terverifikasi'));
+      allow delete: if isActiveStaff() && isValidId(transactionId);
     }
 
     // ---------- /appConfig/{configId} ----------
@@ -486,7 +512,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['content', 'updatedBy', 'updatedByName', 'updatedTz', 'updatedTzId', 'updatedAt']);
 
-      allow delete: if isAdmin() && isValidId(dateId);
+      allow delete: if isActiveStaff() && isValidId(dateId);
     }
 
     // ---------- /corporateCompanies/{companyId} ----------
@@ -513,7 +539,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'customerId', 'address', 'province', 'phone', 'contractNo', 'defaultDiscRate', 'updatedAt']);
 
-      allow delete: if isAdmin() && isValidId(companyId);
+      allow delete: if isActiveStaff() && isValidId(companyId);
     }
 
     // ---------- /debts/{debtId} ----------
@@ -525,13 +551,13 @@ service cloud.firestore {
         && isValidId(debtId)
         && isValidDebtRecord(incoming())
         && incoming().keys().hasAll(['id', 'scope', 'lenderName', 'amount', 'borrowDate', 'paymentMethod', 'status', 'borrowTxId', 'createdBy', 'createdByName', 'createdAt', 'updatedAt'])
-        && incoming().keys().hasOnly(['id', 'scope', 'lenderName', 'amount', 'borrowDate', 'paymentMethod', 'status', 'notes', 'borrowTxId', 'repayTxId', 'paidDate', 'payments', 'createdBy', 'createdByName', 'updatedBy', 'updatedByName', 'updatedTz', 'updatedTzId', 'restoredBy', 'restoredByName', 'restoredAtMs', 'restoredTz', 'restoredTzId', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['id', 'scope', 'lenderName', 'amount', 'borrowDate', 'paymentMethod', 'status', 'notes', 'borrowTxId', 'repayTxId', 'paidDate', 'payments', 'vaultSourceBucket', 'vaultSourceCategory', 'vaultEntryId', 'createdBy', 'createdByName', 'updatedBy', 'updatedByName', 'updatedTz', 'updatedTzId', 'restoredBy', 'restoredByName', 'restoredAtMs', 'restoredTz', 'restoredTzId', 'createdAt', 'updatedAt'])
         && incoming().id == debtId
         && (incoming().createdBy == request.auth.uid || ('restoredBy' in incoming() && incoming().restoredBy == request.auth.uid))
         && (!('updatedBy' in incoming()) || incoming().updatedBy == request.auth.uid || ('restoredBy' in incoming() && incoming().restoredBy == request.auth.uid))
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
-        && (isAdmin() || incoming().scope == 'daily');
+        && incoming().scope in ['daily', 'khusus'];
 
       allow update: if isActiveStaff()
         && isValidId(debtId)
@@ -543,12 +569,39 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && (!('updatedBy' in incoming()) || incoming().updatedBy == request.auth.uid)
         && incoming().updatedAt == request.time
-        && (isAdmin() || existing().scope == 'daily')
+        && existing().scope in ['daily', 'khusus']
         && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'repayTxId', 'paidDate', 'payments', 'notes', 'updatedBy', 'updatedByName', 'updatedTz', 'updatedTzId', 'updatedAt']);
 
-      allow delete: if isActiveStaff()
-        && isValidId(debtId)
-        && (isAdmin() || existing().createdBy == request.auth.uid);
+      allow delete: if isActiveStaff() && isValidId(debtId);
+    }
+
+    // ---------- /vaultEntries/{entryId} ----------
+    match /vaultEntries/{entryId} {
+      allow get: if isActiveStaff() && isValidId(entryId);
+      allow list: if isActiveStaff();
+
+      allow create: if isActiveStaff()
+        && isValidId(entryId)
+        && isValidVaultEntry(incoming())
+        && incoming().keys().hasAll(['id', 'bucket', 'category', 'direction', 'amount', 'date', 'year', 'month', 'description', 'notes', 'source', 'createdBy', 'createdByName', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['id', 'bucket', 'category', 'direction', 'amount', 'date', 'year', 'month', 'description', 'notes', 'source', 'linkedDebtId', 'linkedPaymentId', 'createdBy', 'createdByName', 'updatedBy', 'updatedByName', 'updatedTz', 'updatedTzId', 'createdAt', 'updatedAt'])
+        && incoming().id == entryId
+        && incoming().createdBy == request.auth.uid
+        && (!('updatedBy' in incoming()) || incoming().updatedBy == request.auth.uid)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isActiveStaff()
+        && isValidId(entryId)
+        && isValidVaultEntry(incoming())
+        && incoming().id == existing().id
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && (!('updatedBy' in incoming()) || incoming().updatedBy == request.auth.uid)
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['bucket', 'category', 'direction', 'amount', 'date', 'year', 'month', 'description', 'notes', 'source', 'linkedDebtId', 'linkedPaymentId', 'updatedBy', 'updatedByName', 'updatedTz', 'updatedTzId', 'updatedAt']);
+
+      allow delete: if isActiveStaff() && isValidId(entryId);
     }
 
     // ---------- /sharedMeta/{docId} ----------
@@ -561,7 +614,7 @@ service cloud.firestore {
         && docId == 'lists'
         && isValidSharedLists(incoming())
         && incoming().keys().hasAll(['customDailyCategories', 'customKhususCategories', 'customSubAgens', 'updatedBy', 'updatedAt'])
-        && incoming().keys().hasOnly(['customDailyCategories', 'customKhususCategories', 'customSubAgens', 'updatedBy', 'updatedAt'])
+        && incoming().keys().hasOnly(['customDailyCategories', 'customKhususCategories', 'customSubAgens', 'customVaultCategories', 'updatedBy', 'updatedAt'])
         && incoming().updatedBy == request.auth.uid
         && incoming().updatedAt == request.time;
 
@@ -571,7 +624,7 @@ service cloud.firestore {
         && isValidSharedLists(incoming())
         && incoming().updatedBy == request.auth.uid
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['customDailyCategories', 'customKhususCategories', 'customSubAgens', 'updatedBy', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['customDailyCategories', 'customKhususCategories', 'customSubAgens', 'customVaultCategories', 'updatedBy', 'updatedAt']);
 
       allow delete: if false;
     }
@@ -690,8 +743,8 @@ service cloud.firestore {
 
     // ---------- /trashItems/{trashId} ----------
     match /trashItems/{trashId} {
-      allow get: if isActiveStaff() && isValidId(trashId) && (isAdmin() || existing().sourceMenu != 'khusus');
-      allow list: if isAdmin() || (isActiveStaff() && existing().sourceMenu in ['daily', 'corporate', 'cod', 'utang']);
+      allow get: if isActiveStaff() && isValidId(trashId);
+      allow list: if isAdmin() || (isActiveStaff() && existing().sourceMenu in ['daily', 'corporate', 'cod', 'khusus', 'utang']);
 
       allow create: if isActiveStaff()
         && isValidId(trashId)
@@ -701,8 +754,7 @@ service cloud.firestore {
         && incoming().id == trashId
         && incoming().deletedBy == request.auth.uid
         && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && (isAdmin() || incoming().sourceMenu != 'khusus');
+        && incoming().updatedAt == request.time;
 
       allow update: if isActiveStaff()
         && isValidId(trashId)
@@ -716,10 +768,9 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && (!('restoredBy' in incoming()) || incoming().restoredBy == request.auth.uid)
         && incoming().updatedAt == request.time
-        && (isAdmin() || existing().sourceMenu != 'khusus')
         && incoming().diff(existing()).affectedKeys().hasOnly(['restoredBy', 'restoredByName', 'restoredAtMs', 'restoredTz', 'restoredTzId', 'updatedAt']);
 
-      allow delete: if isAdmin() && isValidId(trashId);
+      allow delete: if isActiveStaff() && isValidId(trashId);
     }
   }
 }

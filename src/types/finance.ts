@@ -132,6 +132,64 @@ export interface DebtRecord {
   restoredAtMs?: number;
   restoredTz?: string;
   restoredTzId?: string;
+  vaultSourceBucket?: VaultBucket;
+  vaultSourceCategory?: string;
+  vaultEntryId?: string;
+}
+
+export type VaultBucket = 'tunai_penjualan' | 'sedekah' | 'lainnya';
+export type VaultDirection = 'masuk' | 'keluar';
+export type VaultEntrySource = 'manual' | 'pinjaman' | 'bayar_pinjaman' | 'setoran_harian';
+
+export interface VaultEntry {
+  id: string;
+  bucket: VaultBucket;
+  category: string;
+  direction: VaultDirection;
+  amount: number;
+  date: string; // YYYY-MM-DD
+  year: number;
+  month: number; // 1-12
+  description: string;
+  notes: string;
+  source: VaultEntrySource;
+  linkedDebtId?: string;
+  linkedPaymentId?: string;
+  createdBy: string;
+  createdByName: string;
+  createdAtMs: number;
+  updatedBy?: string;
+  updatedByName?: string;
+  updatedAtMs: number;
+  updatedTz?: string;
+  updatedTzId?: string;
+}
+
+export const VAULT_DEFAULT_LABELS: Record<VaultBucket, string> = {
+  tunai_penjualan: 'Uang Setoran',
+  sedekah: 'Uang Sedekah',
+  lainnya: 'Uang Lainnya',
+};
+
+export function formatVaultSourceLabel(bucket?: VaultBucket, category?: string): string {
+  const cleanCat = (category || '').trim();
+  if (bucket === 'sedekah') return 'Uang Sedekah';
+  if (bucket === 'tunai_penjualan') return 'Uang Setoran';
+  if (cleanCat) return cleanCat;
+  return 'Uang Lainnya';
+}
+
+export function isSedekahExpenseTransaction(tx: {
+  id?: string;
+  type?: string;
+  category?: string;
+  description?: string;
+}): boolean {
+  if (tx.type !== 'pengeluaran') return false;
+  const id = (tx.id || '').toLowerCase();
+  const cat = (tx.category || '').trim().toLowerCase();
+  const desc = (tx.description || '').trim().toLowerCase();
+  return id.endsWith('_sedekah') || cat === 'sedekah' || desc === 'sedekah';
 }
 
 /**

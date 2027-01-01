@@ -9,6 +9,10 @@ import type {
   FinancialTransaction,
   TransactionStatus,
   TrashItem,
+  VaultBucket,
+  VaultDirection,
+  VaultEntry,
+  VaultEntrySource,
 } from '../types/finance';
 import type {
   CorporateCompanyPayload,
@@ -66,6 +70,43 @@ export function hydrateDebt(raw: Record<string, unknown>): DebtRecord {
   return raw as unknown as DebtRecord;
 }
 
+export function hydrateVaultEntry(raw: Record<string, unknown>): VaultEntry {
+  const bucketRaw = String(raw.bucket || 'lainnya');
+  const bucket: VaultBucket =
+    bucketRaw === 'tunai_penjualan' || bucketRaw === 'sedekah' ? bucketRaw : 'lainnya';
+  const direction: VaultDirection = raw.direction === 'keluar' ? 'keluar' : 'masuk';
+  const sourceRaw = String(raw.source || 'manual');
+  const source: VaultEntrySource =
+    sourceRaw === 'pinjaman' || sourceRaw === 'bayar_pinjaman' || sourceRaw === 'setoran_harian'
+      ? sourceRaw
+      : 'manual';
+  const date = String(raw.date || '');
+  const parts = date.split('-').map(Number);
+  return {
+    id: String(raw.id || ''),
+    bucket,
+    category: String(raw.category || ''),
+    direction,
+    amount: Math.max(0, Math.round(Number(raw.amount || 0))),
+    date,
+    year: Number(raw.year || parts[0] || new Date().getFullYear()),
+    month: Number(raw.month || parts[1] || 1),
+    description: String(raw.description || ''),
+    notes: String(raw.notes || ''),
+    source,
+    linkedDebtId: typeof raw.linkedDebtId === 'string' && raw.linkedDebtId ? raw.linkedDebtId : undefined,
+    linkedPaymentId: typeof raw.linkedPaymentId === 'string' && raw.linkedPaymentId ? raw.linkedPaymentId : undefined,
+    createdBy: String(raw.createdBy || ''),
+    createdByName: String(raw.createdByName || ''),
+    createdAtMs: typeof raw.createdAtMs === 'number' ? raw.createdAtMs : 0,
+    updatedBy: typeof raw.updatedBy === 'string' ? raw.updatedBy : undefined,
+    updatedByName: typeof raw.updatedByName === 'string' ? raw.updatedByName : undefined,
+    updatedAtMs: typeof raw.updatedAtMs === 'number' ? raw.updatedAtMs : 0,
+    updatedTz: typeof raw.updatedTz === 'string' ? raw.updatedTz : undefined,
+    updatedTzId: typeof raw.updatedTzId === 'string' ? raw.updatedTzId : undefined,
+  };
+}
+
 async function parseError(resp: Response, fallback: string): Promise<string> {
   try {
     const data = (await resp.json()) as { error?: string };
@@ -102,6 +143,9 @@ export interface LiveStreamHandlers {
   onSubAgensUpdate?: (payload: { subAgens: string[]; actorId?: string; actorName?: string }) => void;
   onDebtUpsert?: (debt: DebtRecord, meta: { actorId?: string; actorName?: string; kind: 'created' | 'updated' }) => void;
   onDebtDelete?: (payload: { id: string; scope?: DebtScope; actorId?: string; actorName?: string }) => void;
+  onVaultUpsert?: (entry: VaultEntry, meta: { actorId?: string; actorName?: string }) => void;
+  onVaultDelete?: (payload: { id: string; actorId?: string; actorName?: string }) => void;
+  onVaultCategoriesUpdate?: (payload: { categories: string[]; actorId?: string; actorName?: string }) => void;
   onTrashUpdate?: (payload: { trashId?: string; actorId?: string; actorName?: string }) => void;
   onAvatarUpdate?: (avatar: LiveAvatarEvent) => void;
   onAccountsUpdate?: (payload: LiveAccountsEvent) => void;
@@ -312,6 +356,40 @@ export function connectLiveFinanceStream(handlers: LiveStreamHandlers): () => vo
       }
     });
 
+    es.addEventListener('vault:upserted', (evt) => {
+      const data = safeParse((evt as MessageEvent<string>).data);
+      const raw = data?.entry;
+      if (raw && typeof raw === 'object') {
+        handlers.onVaultUpsert?.(hydrateVaultEntry(raw as Record<string, unknown>), {
+          actorId: typeof data?.actorId === 'string' ? data.actorId : undefined,
+          actorName: typeof data?.actorName === 'string' ? data.actorName : undefined,
+        });
+      }
+    });
+
+    es.addEventListener('vault:deleted', (evt) => {
+      const data = safeParse((evt as MessageEvent<string>).data);
+      if (typeof data?.id === 'string' && data.id) {
+        handlers.onVaultDelete?.({
+          id: data.id,
+          actorId: typeof data.actorId === 'string' ? data.actorId : undefined,
+          actorName: typeof data.actorName === 'string' ? data.actorName : undefined,
+        });
+      }
+    });
+
+    es.addEventListener('vault_categories:updated', (evt) => {
+      const data = safeParse((evt as MessageEvent<string>).data);
+      const categories = data?.categories;
+      if (Array.isArray(categories)) {
+        handlers.onVaultCategoriesUpdate?.({
+          categories: categories.filter((c): c is string => typeof c === 'string'),
+          actorId: typeof data?.actorId === 'string' ? data.actorId : undefined,
+          actorName: typeof data?.actorName === 'string' ? data.actorName : undefined,
+        });
+      }
+    });
+
     es.addEventListener('trash:updated', (evt) => {
       const data = safeParse((evt as MessageEvent<string>).data);
       handlers.onTrashUpdate?.({
@@ -389,6 +467,8 @@ export interface ServerSnapshot {
   customDailyCategories: string[];
   customKhususCategories: string[];
   customSubAgens: string[];
+  customVaultCategories: string[];
+  vaultEntries: VaultEntry[];
   debts: DebtRecord[];
   updatedAt: number;
 }
@@ -408,6 +488,8 @@ export async function fetchServerSnapshot(year: number): Promise<ServerSnapshot>
     customDailyCategories?: string[];
     customKhususCategories?: string[];
     customSubAgens?: string[];
+    customVaultCategories?: string[];
+    vaultEntries?: Array<Record<string, unknown>>;
     debts?: Array<Record<string, unknown>>;
     updatedAt?: number;
   };
@@ -426,6 +508,8 @@ export async function fetchServerSnapshot(year: number): Promise<ServerSnapshot>
     customDailyCategories: Array.isArray(data.customDailyCategories) ? data.customDailyCategories : [],
     customKhususCategories: Array.isArray(data.customKhususCategories) ? data.customKhususCategories : [],
     customSubAgens: Array.isArray(data.customSubAgens) ? data.customSubAgens : [],
+    customVaultCategories: Array.isArray(data.customVaultCategories) ? data.customVaultCategories : [],
+    vaultEntries: Array.isArray(data.vaultEntries) ? data.vaultEntries.map(hydrateVaultEntry) : [],
     debts: Array.isArray(data.debts) ? data.debts.map(hydrateDebt) : [],
     updatedAt: typeof data.updatedAt === 'number' ? data.updatedAt : Date.now(),
   };
@@ -632,11 +716,13 @@ export interface CreateDebtPayload {
   borrowDate: string;
   paymentMethod: string;
   notes?: string;
+  vaultSourceBucket?: VaultBucket;
+  vaultSourceCategory?: string;
 }
 
 export async function createDebtServer(
   payload: CreateDebtPayload
-): Promise<{ debt: DebtRecord; transaction: FinancialTransaction }> {
+): Promise<{ debt: DebtRecord; transaction: FinancialTransaction; vaultEntry?: VaultEntry }> {
   const resp = await fetch('/api/data/debts', {
     method: 'POST',
     headers: buildJsonHeaders(),
@@ -649,10 +735,12 @@ export async function createDebtServer(
   const data = (await resp.json()) as {
     debt: Record<string, unknown>;
     transaction: Record<string, unknown>;
+    vaultEntry?: Record<string, unknown>;
   };
   return {
     debt: hydrateDebt(data.debt),
     transaction: hydrateTransaction(data.transaction),
+    vaultEntry: data.vaultEntry ? hydrateVaultEntry(data.vaultEntry) : undefined,
   };
 }
 
@@ -670,6 +758,7 @@ export async function addDebtPaymentServer(
   debt: DebtRecord;
   payment: DebtPaymentRecord;
   createdTx: FinancialTransaction;
+  vaultEntry?: VaultEntry;
 }> {
   const resp = await fetch(`/api/data/debts/${encodeURIComponent(debtId)}/payments`, {
     method: 'POST',
@@ -684,18 +773,20 @@ export async function addDebtPaymentServer(
     debt: Record<string, unknown>;
     payment: Record<string, unknown>;
     createdTx: Record<string, unknown>;
+    vaultEntry?: Record<string, unknown>;
   };
   return {
     debt: hydrateDebt(data.debt),
     payment: data.payment as unknown as DebtPaymentRecord,
     createdTx: hydrateTransaction(data.createdTx),
+    vaultEntry: data.vaultEntry ? hydrateVaultEntry(data.vaultEntry) : undefined,
   };
 }
 
 export async function deleteDebtPaymentServer(
   debtId: string,
   paymentId: string
-): Promise<{ debt: DebtRecord; deletedTxId?: string }> {
+): Promise<{ debt: DebtRecord; deletedTxId?: string; deletedVaultIds?: string[] }> {
   const resp = await fetch(
     `/api/data/debts/${encodeURIComponent(debtId)}/payments/${encodeURIComponent(paymentId)}`,
     {
@@ -710,10 +801,12 @@ export async function deleteDebtPaymentServer(
   const data = (await resp.json()) as {
     debt: Record<string, unknown>;
     deletedTxId?: string;
+    deletedVaultIds?: string[];
   };
   return {
     debt: hydrateDebt(data.debt),
     deletedTxId: data.deletedTxId,
+    deletedVaultIds: Array.isArray(data.deletedVaultIds) ? data.deletedVaultIds : undefined,
   };
 }
 
@@ -726,6 +819,8 @@ export async function updateDebtStatusServer(
   createdTx?: FinancialTransaction;
   deletedTxId?: string;
   deletedTxIds?: string[];
+  vaultEntry?: VaultEntry;
+  deletedVaultIds?: string[];
 }> {
   const resp = await fetch(`/api/data/debts/${encodeURIComponent(debtId)}/status`, {
     method: 'POST',
@@ -741,12 +836,16 @@ export async function updateDebtStatusServer(
     createdTx?: Record<string, unknown>;
     deletedTxId?: string;
     deletedTxIds?: string[];
+    vaultEntry?: Record<string, unknown>;
+    deletedVaultIds?: string[];
   };
   return {
     debt: hydrateDebt(data.debt),
     createdTx: data.createdTx ? hydrateTransaction(data.createdTx) : undefined,
     deletedTxId: data.deletedTxId,
     deletedTxIds: Array.isArray(data.deletedTxIds) ? data.deletedTxIds : undefined,
+    vaultEntry: data.vaultEntry ? hydrateVaultEntry(data.vaultEntry) : undefined,
+    deletedVaultIds: Array.isArray(data.deletedVaultIds) ? data.deletedVaultIds : undefined,
   };
 }
 
@@ -761,6 +860,112 @@ export async function deleteDebtServer(debtId: string): Promise<string[]> {
   }
   const data = (await resp.json()) as { deletedTxIds?: string[] };
   return Array.isArray(data.deletedTxIds) ? data.deletedTxIds : [];
+}
+
+export async function fetchVaultEntriesServer(): Promise<{
+  entries: VaultEntry[];
+  customVaultCategories: string[];
+}> {
+  const resp = await fetch('/api/data/vault/entries', {
+    method: 'GET',
+    headers: { 'X-Requested-With': 'XMLHttpRequest' },
+    credentials: 'include',
+  });
+  if (!resp.ok) {
+    throw new Error(await parseError(resp, 'Gagal memuat data brankas dari server.'));
+  }
+  const data = (await resp.json()) as {
+    entries?: Array<Record<string, unknown>>;
+    customVaultCategories?: string[];
+  };
+  return {
+    entries: Array.isArray(data.entries) ? data.entries.map(hydrateVaultEntry) : [],
+    customVaultCategories: Array.isArray(data.customVaultCategories)
+      ? data.customVaultCategories
+      : [],
+  };
+}
+
+export async function addVaultCategoryServer(name: string): Promise<string[]> {
+  const resp = await fetch('/api/data/vault/categories', {
+    method: 'POST',
+    headers: buildJsonHeaders(),
+    credentials: 'include',
+    body: JSON.stringify({ name }),
+  });
+  if (!resp.ok) {
+    throw new Error(await parseError(resp, 'Gagal menambah kategori brankas.'));
+  }
+  const data = (await resp.json()) as { categories?: string[] };
+  return Array.isArray(data.categories) ? data.categories : [];
+}
+
+export async function deleteVaultCategoryServer(name: string): Promise<string[]> {
+  const resp = await fetch(`/api/data/vault/categories/${encodeURIComponent(name)}`, {
+    method: 'DELETE',
+    headers: buildJsonHeaders(),
+    credentials: 'include',
+  });
+  if (!resp.ok) {
+    throw new Error(await parseError(resp, 'Gagal menghapus kategori brankas.'));
+  }
+  const data = (await resp.json()) as { categories?: string[] };
+  return Array.isArray(data.categories) ? data.categories : [];
+}
+
+export interface VaultEntryPayload {
+  bucket: VaultBucket;
+  category?: string;
+  direction: VaultDirection;
+  amount: number;
+  date: string;
+  description: string;
+  notes?: string;
+  source?: VaultEntrySource;
+  linkedDebtId?: string;
+  linkedPaymentId?: string;
+}
+
+export async function createVaultEntryServer(payload: VaultEntryPayload): Promise<VaultEntry> {
+  const resp = await fetch('/api/data/vault/entries', {
+    method: 'POST',
+    headers: buildJsonHeaders(),
+    credentials: 'include',
+    body: JSON.stringify(payload),
+  });
+  if (!resp.ok) {
+    throw new Error(await parseError(resp, 'Gagal menyimpan transaksi brankas.'));
+  }
+  const data = (await resp.json()) as { entry: Record<string, unknown> };
+  return hydrateVaultEntry(data.entry);
+}
+
+export async function updateVaultEntryServer(
+  id: string,
+  payload: Partial<VaultEntryPayload>
+): Promise<VaultEntry> {
+  const resp = await fetch(`/api/data/vault/entries/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    headers: buildJsonHeaders(),
+    credentials: 'include',
+    body: JSON.stringify(payload),
+  });
+  if (!resp.ok) {
+    throw new Error(await parseError(resp, 'Gagal memperbarui transaksi brankas.'));
+  }
+  const data = (await resp.json()) as { entry: Record<string, unknown> };
+  return hydrateVaultEntry(data.entry);
+}
+
+export async function deleteVaultEntryServer(id: string): Promise<void> {
+  const resp = await fetch(`/api/data/vault/entries/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    headers: buildJsonHeaders(),
+    credentials: 'include',
+  });
+  if (!resp.ok) {
+    throw new Error(await parseError(resp, 'Gagal menghapus transaksi brankas.'));
+  }
 }
 
 export async function fetchTrashServer(): Promise<TrashItem[]> {

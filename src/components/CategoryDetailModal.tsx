@@ -16,6 +16,7 @@ import {
   isCorporateTransaction,
 } from '../lib/tikikuBreakdown';
 import { downloadDetailReportAsJpg } from '../lib/summaryReportJpg';
+import { stripCorpExtraMarker } from '../lib/corpExtra';
 import type { HolidayRouteKey } from '../lib/holidayTheme';
 import { AppModal } from './AppModal';
 import { RupiahCell } from './RupiahCell';
@@ -101,7 +102,7 @@ export function CategoryDetailModal({
             description: tx.description,
             pemasukan: tx.type === 'pemasukan' ? tx.amount : 0,
             pengeluaran: tx.type === 'pengeluaran' ? tx.amount : 0,
-            notes: [tx.notes, isUnpaidReceivable ? 'Piutang belum lunas' : '']
+            notes: [stripCorpExtraMarker(tx.notes), isUnpaidReceivable ? 'Piutang belum lunas' : '']
               .filter(Boolean)
               .join(' · '),
             updatedLabel: [timeLbl, authorLbl].filter(Boolean).join(' · '),
@@ -256,7 +257,7 @@ export function CategoryDetailModal({
                       )}
                     </td>
                     <td className="px-2.5 py-2 text-[11px] text-slate-600 border-r border-slate-100 align-top break-words">
-                      {tx.notes || '—'}
+                      {stripCorpExtraMarker(tx.notes) || '—'}
                     </td>
                     <td className="px-2.5 py-2 align-top">
                       <div className="leading-tight min-w-0">

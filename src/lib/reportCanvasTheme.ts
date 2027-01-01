@@ -1,6 +1,7 @@
 import { DEFAULT_BRANCH } from '../types/finance';
 import { getActiveHolidayTheme, type HolidayMotif, type HolidayRouteKey, type HolidayTheme } from './holidayTheme';
 import { getMascotSrcForTheme } from './mascotAssets';
+import { resolveThemeArtDirection } from './themeArtDirection';
 
 export interface ReportCanvasPalette {
   theme: HolidayTheme;
@@ -578,44 +579,133 @@ export function drawThemedReportHeader({
   metaText,
 }: DrawThemedHeaderOptions): void {
   const scale = headerH / 236;
+  const art = resolveThemeArtDirection(palette.theme);
+  const archetype = art.archetype;
 
   // Soft tinted header background (very light & clean for print)
   const washGrad = ctx.createLinearGradient(0, 0, pageW, headerH);
   washGrad.addColorStop(0, '#FFFFFF');
   washGrad.addColorStop(0.55, palette.headerWash);
-  washGrad.addColorStop(1, '#FFFFFF');
+  washGrad.addColorStop(1, archetype === 'kinetic-countdown' || archetype === 'bold-ticker-zine' ? palette.headerWash : '#FFFFFF');
   ctx.fillStyle = washGrad;
   ctx.fillRect(0, 0, pageW, headerH);
 
-  // Subtle decorative motif ONLY inside header strip & kept super delicate (never noisy!)
+  // Archetype-specific structural decorative geometry inside header strip
   ctx.save();
   ctx.beginPath();
   ctx.rect(0, 0, pageW, headerH);
   ctx.clip();
-  ctx.globalAlpha = palette.isHoliday ? 0.14 : 0.07;
-  // Soft corner arc on right
-  ctx.strokeStyle = palette.accent;
-  ctx.lineWidth = 2.5;
-  ctx.beginPath();
-  ctx.arc(pageW - 140, headerH * 0.15, 190 * scale, 0, Math.PI * 2);
-  ctx.stroke();
 
-  if (palette.isHoliday) {
-    ctx.globalAlpha = 0.28;
-    drawSparkleStar(ctx, pageW - 420, 48 * scale, 9 * scale, palette.accentSoft);
-    drawSparkleStar(ctx, pageW - 110, headerH - 36 * scale, 7 * scale, palette.accent);
-    drawSparkleStar(ctx, padX + 350, 56 * scale, 6 * scale, palette.accentSoft);
+  if (archetype === 'floral-tribute') {
+    // Botanical arch rings on right + delicate petals
+    ctx.globalAlpha = 0.2;
+    ctx.strokeStyle = palette.accent;
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.arc(pageW - 110, headerH + 10, 200 * scale, Math.PI, Math.PI * 1.9);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(pageW - 110, headerH + 10, 155 * scale, Math.PI * 1.05, Math.PI * 1.85);
+    ctx.stroke();
+    ctx.fillStyle = palette.accentSoft;
+    ctx.globalAlpha = 0.25;
+    ctx.beginPath();
+    ctx.ellipse(pageW - 230, 56 * scale, 18 * scale, 8 * scale, -0.45, 0, Math.PI * 2);
+    ctx.ellipse(pageW - 170, 90 * scale, 14 * scale, 7 * scale, 0.35, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (archetype === 'archway-zen') {
+    // Symmetrical sanctuary dome outline centered across header
     ctx.globalAlpha = 0.16;
+    ctx.strokeStyle = palette.accent;
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.arc(pageW * 0.5, headerH + 18, 220 * scale, Math.PI * 1.08, Math.PI * 1.92);
+    ctx.stroke();
+    ctx.globalAlpha = 0.24;
     ctx.fillStyle = palette.accentSoft;
     ctx.beginPath();
-    ctx.arc(padX + 430, headerH - 42 * scale, 4 * scale, 0, Math.PI * 2);
-    ctx.arc(pageW - 490, headerH - 48 * scale, 3.5 * scale, 0, Math.PI * 2);
+    ctx.arc(pageW * 0.5 - 40, 38 * scale, 10 * scale, 0, Math.PI * 2);
+    ctx.arc(pageW * 0.5 + 40, 52 * scale, 8 * scale, 0, Math.PI * 2);
     ctx.fill();
+  } else if (archetype === 'bold-ticker-zine') {
+    // Bold diagonal zine slash stripes
+    ctx.globalAlpha = 0.12;
+    ctx.fillStyle = palette.headerBg;
+    ctx.beginPath();
+    ctx.moveTo(pageW * 0.56, 0);
+    ctx.lineTo(pageW * 0.62, 0);
+    ctx.lineTo(pageW * 0.54, headerH);
+    ctx.lineTo(pageW * 0.48, headerH);
+    ctx.closePath();
+    ctx.fill();
+    ctx.globalAlpha = 0.18;
+    ctx.strokeStyle = palette.accent;
+    ctx.lineWidth = 3;
+    ctx.strokeRect(padX - 10, 26 * scale, 22 * scale, headerH - 42 * scale);
+  } else if (archetype === 'kinetic-countdown') {
+    // Monumental faint year numeral behind title block + diagonal speed slash
+    ctx.globalAlpha = 0.08;
+    ctx.fillStyle = palette.headerBg;
+    ctx.font = `900 ${Math.round(148 * scale)}px ${REPORT_MONO}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(palette.theme.yearLabel, pageW * 0.52, headerH * 0.56);
+    ctx.globalAlpha = 0.16;
+    ctx.strokeStyle = palette.accentSoft;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(pageW * 0.36, headerH);
+    ctx.lineTo(pageW * 0.48, 0);
+    ctx.stroke();
+  } else if (archetype === 'maritime-horizon') {
+    // Panoramic sine wave curves along header base
+    ctx.globalAlpha = 0.16;
+    ctx.fillStyle = palette.accent;
+    ctx.beginPath();
+    ctx.moveTo(0, headerH - 22 * scale);
+    for (let x = 0; x <= pageW; x += 80) {
+      ctx.quadraticCurveTo(x + 20, headerH - 38 * scale, x + 40, headerH - 22 * scale);
+      ctx.quadraticCurveTo(x + 60, headerH - 6 * scale, x + 80, headerH - 22 * scale);
+    }
+    ctx.lineTo(pageW, headerH);
+    ctx.lineTo(0, headerH);
+    ctx.closePath();
+    ctx.fill();
+  } else if (archetype === 'frost-stage') {
+    // Crystalline translucent diamond facets
+    ctx.globalAlpha = 0.14;
+    ctx.fillStyle = palette.accentSoft;
+    ctx.beginPath();
+    ctx.moveTo(pageW - 360, 0);
+    ctx.lineTo(pageW - 140, 0);
+    ctx.lineTo(pageW - 240, headerH);
+    ctx.lineTo(pageW - 440, headerH);
+    ctx.closePath();
+    ctx.fill();
+    drawSparkleStar(ctx, pageW - 420, 48 * scale, 10 * scale, palette.accentSoft);
+    drawSparkleStar(ctx, pageW - 110, headerH - 38 * scale, 8 * scale, palette.accent);
+  } else if (archetype === 'editorial-poster') {
+    // Crisp left vertical magazine bar rule
+    ctx.globalAlpha = 0.85;
+    ctx.fillStyle = palette.headerBg;
+    ctx.fillRect(0, 0, 12, headerH);
+  } else {
+    ctx.globalAlpha = palette.isHoliday ? 0.14 : 0.07;
+    ctx.strokeStyle = palette.accent;
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(pageW - 140, headerH * 0.15, 190 * scale, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  if (palette.isHoliday && archetype !== 'frost-stage') {
+    ctx.globalAlpha = 0.25;
+    drawSparkleStar(ctx, padX + 350, 56 * scale, 6 * scale, palette.accentSoft);
   }
   ctx.restore();
 
   // Top themed gradient bar
-  const barH = Math.max(10, Math.round(16 * scale));
+  const barH = Math.max(10, Math.round((archetype === 'kinetic-countdown' || archetype === 'bold-ticker-zine' ? 20 : 14) * scale));
   const barGrad = ctx.createLinearGradient(0, 0, pageW, 0);
   barGrad.addColorStop(0, palette.barStops[0]);
   barGrad.addColorStop(0.55, palette.barStops[1]);
@@ -700,32 +790,41 @@ export function drawThemedReportHeader({
     ctx.restore();
   }
 
-  // Small clean 3D Mas TIKI mascot tucked tastefully to the left of the right title block
-  let mascotReserveW = 0;
+  // Small clean 3D Mas TIKI mascot — horizontal spot & tilt vary per theme archetype!
   if (mascotImg) {
-    const mH = Math.round(132 * scale);
+    const mH = Math.round(134 * scale);
     const ratio = mascotImg.naturalWidth / Math.max(1, mascotImg.naturalHeight);
-    const mW = Math.min(Math.round(150 * scale), Math.round(mH * ratio));
-    const rightTextMaxW = 920;
-    const mX = pageW - padX - rightTextMaxW - mW - 22;
-    const mY = headerH - mH - Math.round(12 * scale);
-    if (mX > padX + 460) {
+    const mW = Math.min(Math.round(154 * scale), Math.round(mH * ratio));
+    const mX =
+      archetype === 'bold-ticker-zine' || archetype === 'maritime-horizon'
+        ? padX + 470
+        : archetype === 'archway-zen' || archetype === 'floral-tribute'
+          ? Math.round(pageW * 0.5 - mW / 2)
+          : pageW - padX - 920 - mW - 22;
+    const mY = headerH - mH - Math.round((archetype === 'floral-tribute' ? 16 : 10) * scale);
+    if (mX > padX + 390 && mX + mW < pageW - padX) {
       ctx.save();
       ctx.globalAlpha = 0.94;
+      if (archetype === 'editorial-poster') {
+        drawRoundedPath(ctx, mX - 8, mY - 6, mW + 16, mH + 10, 12);
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fill();
+        ctx.strokeStyle = palette.borderTint;
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+      }
       ctx.drawImage(mascotImg, mX, mY, mW, mH);
       ctx.restore();
-      mascotReserveW = mW + 18;
     }
   }
-  void mascotReserveW;
 
   // Header Right: Doc badge, Title (holiday font if major holiday!), update & meta
   const rightEdge = pageW - padX;
   ctx.textAlign = 'right';
   ctx.textBaseline = 'top';
   ctx.fillStyle = palette.accent;
-  ctx.font = `800 ${Math.max(14, Math.round(17.5 * scale))}px ${REPORT_SANS}`;
-  ctx.fillText(docBadge, rightEdge, Math.round(48 * scale));
+  ctx.font = `800 ${Math.max(14, Math.round(17.5 * scale))}px ${archetype === 'bold-ticker-zine' || archetype === 'editorial-poster' ? REPORT_MONO : REPORT_SANS}`;
+  ctx.fillText(archetype === 'bold-ticker-zine' ? `[${docBadge}]` : docBadge, rightEdge, Math.round(48 * scale));
 
   ctx.fillStyle = palette.headerBg;
   const titleFontSize = Math.max(28, Math.round((palette.isHoliday ? 41 : 40) * scale));
@@ -740,13 +839,21 @@ export function drawThemedReportHeader({
   ctx.font = `500 ${Math.max(13, Math.round(16 * scale))}px ${REPORT_SANS}`;
   ctx.fillText(metaText, rightEdge, Math.round(176 * scale));
 
-  // Clean bottom hairline divider for header
-  ctx.strokeStyle = palette.borderTint;
-  ctx.lineWidth = 2;
+  // Bottom divider matching archetype
+  ctx.strokeStyle = archetype === 'bold-ticker-zine' ? palette.headerBg : palette.borderTint;
+  ctx.lineWidth = archetype === 'bold-ticker-zine' ? 3 : 2;
   ctx.beginPath();
   ctx.moveTo(padX, headerH);
   ctx.lineTo(pageW - padX, headerH);
   ctx.stroke();
+  if (archetype === 'archway-zen' || archetype === 'editorial-poster') {
+    ctx.strokeStyle = palette.accentSoft;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(padX, headerH + 4);
+    ctx.lineTo(pageW - padX, headerH + 4);
+    ctx.stroke();
+  }
 }
 
 let activeReportDownloaderName = '';
@@ -772,13 +879,18 @@ export function drawThemedReportFooter({
   downloadedAtLabel: string;
   downloadedByName?: string;
 }): void {
+  const art = resolveThemeArtDirection(palette.theme);
   const footerLineY = pageH - 58;
-  ctx.strokeStyle = palette.borderTint;
-  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = art.archetype === 'bold-ticker-zine' ? palette.headerBg : palette.borderTint;
+  ctx.lineWidth = art.archetype === 'bold-ticker-zine' ? 2.5 : 1.5;
   ctx.beginPath();
   ctx.moveTo(padX, footerLineY);
   ctx.lineTo(pageW - padX, footerLineY);
   ctx.stroke();
+
+  if (art.archetype === 'floral-tribute' || art.archetype === 'archway-zen') {
+    drawSparkleStar(ctx, pageW * 0.5, footerLineY, 6, palette.accent);
+  }
 
   const themeNote = palette.isHoliday
     ? `${palette.theme.sidebarChip} · `
@@ -787,7 +899,7 @@ export function drawThemedReportFooter({
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'left';
   ctx.fillStyle = '#64748B';
-  ctx.font = `600 15px ${REPORT_SANS}`;
+  ctx.font = `600 15px ${art.archetype === 'bold-ticker-zine' ? REPORT_MONO : REPORT_SANS}`;
   ctx.fillText(
     `${themeNote}PT. TIKI IRHANA BERKAH · ${DEFAULT_BRANCH} · #PaketmuDuniaku`,
     padX,
@@ -804,13 +916,14 @@ export function drawThemedReportFooter({
   ctx.font = `500 15px ${REPORT_SANS}`;
   ctx.fillText(footerRight, pageW - padX, footerLineY + 25);
 
-  // Subtle thin bottom themed accent bar
+  // Bottom themed accent bar sized per archetype
+  const bottomBarH = art.archetype === 'kinetic-countdown' || art.archetype === 'bold-ticker-zine' ? 11 : 7;
   const barGrad = ctx.createLinearGradient(0, 0, pageW, 0);
   barGrad.addColorStop(0, palette.barStops[0]);
   barGrad.addColorStop(0.55, palette.barStops[1]);
   barGrad.addColorStop(1, palette.barStops[2]);
   ctx.fillStyle = barGrad;
-  ctx.fillRect(0, pageH - 8, pageW, 8);
+  ctx.fillRect(0, pageH - bottomBarH, pageW, bottomBarH);
 }
 
 /**

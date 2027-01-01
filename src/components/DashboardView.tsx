@@ -53,6 +53,7 @@ import { RupiahCell } from './RupiahCell';
 interface DashboardViewProps {
   selectedYear: number;
   transactions: FinancialTransaction[];
+  cumulativeTransactions?: FinancialTransaction[];
   debts?: DebtRecord[];
   canAccessKhusus?: boolean;
   loading: boolean;
@@ -76,6 +77,7 @@ interface MonthlyRow {
 export function DashboardView({
   selectedYear,
   transactions,
+  cumulativeTransactions,
   debts = [],
   canAccessKhusus = false,
   loading,
@@ -86,8 +88,11 @@ export function DashboardView({
   const [exportingJpg, setExportingJpg] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
 
+  const carrySource = cumulativeTransactions ?? transactions;
+
   const totals = useMemo(() => {
     const fin = computeFinancialTotals(transactions, { includePaidCorporate: true });
+    const carry = computeFinancialTotals(carrySource, { includePaidCorporate: true });
     const activeDays = new Set<string>();
     let latestTx: FinancialTransaction | null = null;
     let latestMs = 0;
@@ -108,26 +113,26 @@ export function DashboardView({
       pinjamanMasuk: fin.pinjamanMasuk,
       pembayaranUtang: fin.pembayaranUtang,
       totalKasMasuk: fin.totalKasMasuk,
-      tunaiIn: fin.tunaiIn,
-      tunaiOut: fin.tunaiOut,
-      nonTunaiTransfer: fin.nonTunaiTransfer,
-      nonTunaiQris: fin.nonTunaiQris,
-      nonTunaiOut: fin.nonTunaiOut,
-      bersih: fin.saldoKas,
-      saldoTunai: fin.saldoTunai,
-      saldoNonTunai: fin.saldoNonTunai,
-      tikikuTransfer: fin.tikikuTransfer,
-      tikikuQris: fin.tikikuQris,
+      tunaiIn: carry.tunaiIn,
+      tunaiOut: carry.tunaiOut,
+      nonTunaiTransfer: carry.nonTunaiTransfer,
+      nonTunaiQris: carry.nonTunaiQris,
+      nonTunaiOut: carry.nonTunaiOut,
+      bersih: carry.saldoKas,
+      saldoTunai: carry.saldoTunai,
+      saldoNonTunai: carry.saldoNonTunai,
+      tikikuTransfer: carry.tikikuTransfer,
+      tikikuQris: carry.tikikuQris,
       corporateTotal: fin.corporateTotal,
       corporatePaid: fin.corporatePaid,
-      corporateUnpaid: fin.corporateUnpaid,
+      corporateUnpaid: carry.corporateUnpaid,
       codPaid: fin.codPaid,
-      codUnpaid: fin.codUnpaid,
+      codUnpaid: carry.codUnpaid,
       count: transactions.length,
       activeDaysCount: activeDays.size,
       latestTx,
     };
-  }, [transactions]);
+  }, [transactions, carrySource]);
 
   const debtSummary = useMemo(() => {
     let dailyUnpaid = 0;
@@ -184,18 +189,42 @@ export function DashboardView({
     }
 
     let running = 0;
+    for (const tx of carrySource) {
+      if (tx.year < selectedYear) {
+        if (tx.type === 'pemasukan') {
+          if (isDebtBorrowTransaction(tx) || countsInSummaryIncome(tx)) {
+            running += tx.amount;
+          }
+        } else {
+          running -= tx.amount;
+        }
+      }
+    }
     for (const row of rows) {
       row.bersih = row.pemasukan + row.pinjamanMasuk - row.pengeluaran;
       running += row.bersih;
       row.kumulatif = running;
     }
     return rows;
-  }, [transactions]);
+  }, [transactions, carrySource, selectedYear]);
 
   const expenseSlices = useMemo(() => {
     const map = new Map<string, { name: string; value: number; count: number }>();
     for (const tx of transactions) {
       if (tx.type !== 'pengeluaran') continue;
+      const cat = normalizeDisplayCategory(tx.category);
+      const existing = map.get(cat) || { name: cat, value: 0, count: 0 };
+      existing.value += tx.amount;
+      existing.count += 1;
+      map.set(cat, existing);
+    }
+    return Array.from(map.values());
+  }, [transactions]);
+
+  const incomeSlices = useMemo(() => {
+    const map = new Map<string, { name: string; value: number; count: number }>();
+    for (const tx of transactions) {
+      if (tx.type !== 'pemasukan' || !countsInSummaryIncome(tx)) continue;
       const cat = normalizeDisplayCategory(tx.category);
       const existing = map.get(cat) || { name: cat, value: 0, count: 0 };
       existing.value += tx.amount;
@@ -408,43 +437,27 @@ export function DashboardView({
         </div>
       )}
 
-      {/* 6 KPI Summary Cards (Corporate & Saldo Utang separated cleanly from operational income) */}
+      {/* Clean KPI Summary Cards (carry-over balances across years, Pemasukan Usaha & Pinjaman strictly separated) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3">
         <KpiCard
           tone="blue"
           label="Pemasukan Usaha"
           value={formatRupiah(totals.pemasukan)}
-          sub={
-            totals.pinjamanMasuk > 0
-              ? `+ Pinj. ${formatRupiah(totals.pinjamanMasuk)} · Total ${formatRupiah(totals.totalKasMasuk)}`
-              : `${totals.activeDaysCount} hari`
-          }
         />
         <KpiCard
           tone="red"
           label="Total Pengeluaran"
           value={formatRupiah(totals.pengeluaran)}
-          sub={
-            totals.pembayaranUtang > 0
-              ? `Utang ${formatRupiah(totals.pembayaranUtang)} · Kas ${formatRupiah(totals.bersih)}`
-              : `Saldo Kas: ${formatRupiah(totals.bersih)}`
-          }
         />
         <KpiCard
           tone={totals.saldoTunai >= 0 ? 'emerald' : 'red'}
           label="Saldo Tunai"
           value={formatRupiah(totals.saldoTunai)}
-          sub={`Masuk ${formatRupiah(totals.tunaiIn)} − Keluar ${formatRupiah(totals.tunaiOut)}`}
         />
         <KpiCard
           tone="indigo"
           label="Saldo Non-Tunai"
           value={formatRupiah(totals.saldoNonTunai)}
-          sub={
-            totals.nonTunaiOut > 0
-              ? `Tf ${formatRupiah(totals.nonTunaiTransfer)} · QRIS ${formatRupiah(totals.nonTunaiQris)} − ${formatRupiah(totals.nonTunaiOut)}`
-              : `Tf: ${formatRupiah(totals.nonTunaiTransfer)} · QRIS: ${formatRupiah(totals.nonTunaiQris)}`
-          }
         />
         <PiutangKpiCard
           corporateUnpaid={totals.corporateUnpaid}
@@ -459,10 +472,8 @@ export function DashboardView({
           onClick={() => onOpenUtang?.()}
           sub={
             debtSummary.unpaidCount > 0
-              ? canAccessKhusus && debtSummary.khususUnpaid > 0
-                ? `Harian: ${formatRupiahCompact(debtSummary.dailyUnpaid)} · Khusus: ${formatRupiahCompact(debtSummary.khususUnpaid)}`
-                : `${debtSummary.unpaidCount} belum lunas${debtSummary.partialCount > 0 ? ` (${debtSummary.partialCount} dicicil)` : ''}`
-              : 'Tidak ada utang aktif'
+              ? `${debtSummary.unpaidCount} belum lunas`
+              : undefined
           }
         />
       </div>
@@ -521,8 +532,16 @@ export function DashboardView({
           </div>
         </div>
 
-        {/* Expense Category Donut Chart with Full-Width Accounting Table */}
-        <div className="xl:col-span-5">
+        {/* Category Donut Charts (Pemasukan & Pengeluaran) */}
+        <div className="xl:col-span-5 flex flex-col gap-4">
+          <ExpenseDonutChart
+            variant="income"
+            title={`Pemasukan per Kategori (${selectedYear})`}
+            subtitle="Proporsi pemasukan usaha (terpisah dari pinjaman)"
+            data={incomeSlices}
+            emptyMessage={`Belum ada pemasukan usaha tercatat di tahun ${selectedYear}.`}
+            onSliceClick={(name) => setSelectedCategory(name)}
+          />
           <ExpenseDonutChart
             title={`Pengeluaran per Kategori (${selectedYear})`}
             subtitle="Proporsi pengeluaran sesuai input Laporan Keuangan Harian"

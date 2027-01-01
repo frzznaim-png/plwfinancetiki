@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
   ShieldCheck,
   Users,
@@ -29,6 +29,13 @@ import { LiveClockWeatherWidget } from './LiveClockWeatherWidget';
 import { useLiveWeatherClock } from '../hooks/useLiveWeatherClock';
 import { getActiveHolidayTheme } from '../lib/holidayTheme';
 import { getHolidayTitleFontClass, getThemeOrnaments } from '../lib/mascotAssets';
+import { resolveThemeArtDirection, applyDocumentThemeVars } from '../lib/themeArtDirection';
+import {
+  isAnniversaryLogoMotif,
+  resolveYearFromThemeLabel,
+  useOfficialAnniversary,
+} from '../lib/officialAnniversaryLogos';
+import { OfficialAnniversaryEmblem } from './OfficialAnniversaryEmblem';
 import { useAuth } from '../context/AuthContext';
 import type { AppSessionUser } from '../types/finance';
 
@@ -272,21 +279,95 @@ export function LoginView() {
     setStatusMessage(null);
   };
 
-  const holidayTheme = useMemo(() => getActiveHolidayTheme(), []);
+  const holidayTheme = getActiveHolidayTheme();
+  useEffect(() => {
+    applyDocumentThemeVars(holidayTheme);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [holidayTheme.motif, holidayTheme.title, holidayTheme.palette.primary, holidayTheme.palette.accent]);
   const liveWeather = useLiveWeatherClock();
   const titleFontClass = getHolidayTitleFontClass(holidayTheme);
   const ornaments = getThemeOrnaments(holidayTheme);
   const isHoliday = holidayTheme.isHoliday !== false;
+  const art = resolveThemeArtDirection(holidayTheme, 'dashboard');
+  const loginAnnivMotif = isAnniversaryLogoMotif(holidayTheme.motif) ? holidayTheme.motif : null;
+  const loginAnnivYear = loginAnnivMotif
+    ? resolveYearFromThemeLabel(loginAnnivMotif, holidayTheme.yearLabel)
+    : new Date().getFullYear();
+  const { record: loginAnnivRecord } = useOfficialAnniversary(loginAnnivMotif, loginAnnivYear);
+  const isCenteredHero = art.archetype === 'archway-zen' || art.archetype === 'floral-tribute';
+  const isZineHero = art.archetype === 'bold-ticker-zine';
+  const isKineticHero = art.archetype === 'kinetic-countdown';
+  const isMaritimeHero = art.archetype === 'maritime-horizon';
+  const isEditorialHero = art.archetype === 'editorial-poster';
+  const isFrostHero = art.archetype === 'frost-stage';
+
+  const isMirroredLogin = art.loginMirrored;
+  const authCardClass = isZineHero
+    ? 'rounded-[6px] bg-[#FFFDF8] border-2 border-slate-900 shadow-[7px_7px_0_rgba(15,23,42,0.88)]'
+    : isEditorialHero
+      ? 'rounded-[2px] bg-[#FFFCF6] border border-stone-900/35 shadow-none'
+      : isCenteredHero
+        ? 'rounded-2xl bg-[#FFFDFB]/95 border border-slate-200/80 shadow-xl'
+        : isKineticHero
+          ? 'rounded-[4px] bg-white border-2 border-slate-900/15 shadow-2xl'
+          : isFrostHero
+            ? 'rounded-2xl bg-white/75 backdrop-blur-2xl border border-white/80 shadow-2xl'
+            : 'rounded-2xl bg-white/92 backdrop-blur-md border border-slate-200/80 shadow-xl';
+
+  const heroBadgeShape = isZineHero
+    ? 'rounded-[2px] border-2 font-mono uppercase shadow-[2px_2px_0_rgba(0,0,0,0.35)]'
+    : isKineticHero
+      ? 'rounded-none -skew-x-6 uppercase tracking-widest'
+      : isEditorialHero
+        ? 'rounded-none border-b-2 uppercase tracking-[0.16em]'
+        : isCenteredHero
+          ? 'rounded-full px-4 tracking-[0.16em] uppercase'
+          : 'rounded-full';
+
+  const tabButtonShape = isZineHero
+    ? 'rounded-[2px]'
+    : isEditorialHero
+      ? 'rounded-none'
+      : isCenteredHero
+        ? 'rounded-full'
+        : isKineticHero
+          ? 'rounded-none'
+          : 'rounded-lg';
+
+  const rightPanelStyle = isZineHero
+    ? {
+        backgroundColor: '#F9F5EA',
+        backgroundImage: 'radial-gradient(rgba(15, 23, 42, 0.14) 1px, transparent 1px)',
+        backgroundSize: '20px 20px',
+      }
+    : isEditorialHero
+      ? {
+          backgroundColor: '#F4EFE4',
+          backgroundImage:
+            'repeating-linear-gradient(to bottom, transparent 0px, transparent 39px, rgba(28, 25, 23, 0.05) 39px, rgba(28, 25, 23, 0.05) 40px)',
+        }
+      : {
+          background: `radial-gradient(ellipse 80% 50% at 90% 10%, ${holidayTheme.palette.primary}26 0%, transparent 65%),
+                       radial-gradient(ellipse 70% 50% at 10% 95%, ${holidayTheme.palette.secondary}24 0%, transparent 65%),
+                       linear-gradient(180deg, ${holidayTheme.palette.light} 0%, var(--tiki-canvas-bg, #F4F6FA) 55%, ${holidayTheme.palette.light} 100%)`,
+        };
 
   return (
-    <div className="min-h-screen w-full grid grid-cols-1 lg:grid-cols-12 relative overflow-x-clip">
+    <div
+      className="min-h-screen w-full grid grid-cols-1 lg:grid-cols-12 relative overflow-x-clip"
+      style={{ fontFamily: 'var(--tiki-font-body)' }}
+    >
       {/* Persistent top-right live clock, date & location weather */}
-      <div className="fixed top-3 right-3 sm:top-4 sm:right-4 z-40">
+      <div className={`fixed top-3 z-40 sm:top-4 ${isMirroredLogin ? 'left-3 sm:left-4' : 'right-3 sm:right-4'}`}>
         <LiveClockWeatherWidget state={liveWeather} variant="login" />
       </div>
 
-      {/* Left Brand Hero Panel with 15-second looping themed backdrop */}
-      <div className="relative hidden lg:flex lg:col-span-7 flex-col justify-between overflow-hidden bg-[#001B54]">
+      {/* Brand Hero Panel — flips to RIGHT side on Editorial & Archway-Zen themes! */}
+      <div
+        className={`relative hidden lg:flex lg:col-span-7 flex-col justify-between overflow-hidden bg-[#001B54] ${
+          isMirroredLogin ? 'lg:order-2' : 'lg:order-1'
+        }`}
+      >
         <LoginAnimatedBackdrop theme={holidayTheme} />
         <WeatherAmbientOverlay
           atmosphere={liveWeather.descriptor.atmosphere}
@@ -303,23 +384,49 @@ export function LoginView() {
         <div className="relative z-10 flex flex-col justify-between flex-1 p-10 xl:p-14">
           <div className="flex items-center justify-between gap-4">
             <TikiLogo variant="dark" size="lg" showSubtitle />
-            <span
-              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold tracking-wide shadow-sm ${
-                isHoliday ? 'tiki-pop-pulse' : ''
-              } ${holidayTheme.badgeClass}`}
-            >
-              {holidayTheme.badgeText}
-            </span>
+            {isAnniversaryLogoMotif(holidayTheme.motif) ? (
+              <OfficialAnniversaryEmblem
+                motif={holidayTheme.motif}
+                yearLabel={holidayTheme.yearLabel}
+                size="lg"
+                surface="dark"
+              />
+            ) : (
+              <span
+                className={`inline-flex items-center gap-1.5 px-3 py-1 text-[11px] font-bold tracking-wide shadow-sm ${heroBadgeShape} ${
+                  isHoliday ? 'tiki-pop-pulse' : ''
+                } ${holidayTheme.badgeClass}`}
+              >
+                {holidayTheme.badgeText}
+              </span>
+            )}
           </div>
 
-          <div className="max-w-2xl my-auto py-6">
-            <div className="flex items-end justify-between gap-6 mb-6">
-              <div className="min-w-0 flex-1">
-                <p className={`text-xs font-semibold tracking-[0.14em] uppercase mb-3 ${holidayTheme.titleClass}`}>
+          <div className={`max-w-2xl my-auto py-6 relative ${isCenteredHero ? 'mx-auto text-center' : ''}`}>
+            {isKineticHero && (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute -top-10 right-0 text-[120px] font-black font-mono leading-none text-white/[0.06] select-none"
+              >
+                {holidayTheme.yearLabel}
+              </div>
+            )}
+            {isCenteredHero ? (
+              <div className="flex flex-col items-center space-y-4 mb-6">
+                <div className="relative flex items-center justify-center w-28 h-28 rounded-full border border-white/25 bg-white/10 backdrop-blur-xs">
+                  <TikiMascotSvg
+                    route="dashboard"
+                    theme={holidayTheme}
+                    slot="login"
+                    size="lg"
+                    className={`${art.mascotAnimClass} scale-110 drop-shadow-[0_12px_20px_rgba(0,0,0,0.45)]`}
+                  />
+                </div>
+                <p className={`text-xs font-semibold tracking-[0.22em] uppercase ${holidayTheme.titleClass}`}>
                   Sistem Keuangan Terpadu · {holidayTheme.sidebarChip}
                 </p>
-                <h1 className={`font-extrabold text-white tracking-tight uppercase space-y-1.5 ${titleFontClass}`}>
-                  <span className="block text-2xl xl:text-[2.1rem] leading-tight drop-shadow-sm">
+                <h1 className={`font-extrabold text-white tracking-tight space-y-1.5 ${titleFontClass}`}>
+                  <span className="block text-2xl xl:text-[2.2rem] leading-tight drop-shadow-sm">
                     DATABASE &amp; LAPORAN KEUANGAN
                   </span>
                   <span className={`block text-xl xl:text-[1.6rem] leading-tight ${holidayTheme.titleClass}`}>
@@ -327,19 +434,40 @@ export function LoginView() {
                   </span>
                 </h1>
               </div>
-              {/* Hero 3D Mas TIKI mascot (switches costume per holiday/month!) */}
-              <div className="shrink-0 hidden xl:flex items-center justify-center">
-                <TikiMascotSvg
-                  route="dashboard"
-                  theme={holidayTheme}
-                  slot="login"
-                  size="lg"
-                  className="tiki-mascot-bob scale-125 drop-shadow-[0_12px_20px_rgba(0,0,0,0.45)]"
-                />
+            ) : (
+              <div className={`flex items-end justify-between gap-6 mb-6 ${isZineHero || isMaritimeHero ? 'flex-row-reverse' : ''}`}>
+                <div className={`min-w-0 flex-1 ${isEditorialHero ? 'border-l-4 border-white/40 pl-5' : ''}`}>
+                  <p className={`text-xs font-semibold tracking-[0.14em] uppercase mb-3 ${isZineHero ? 'font-mono' : ''} ${holidayTheme.titleClass}`}>
+                    {isZineHero ? `[${holidayTheme.sidebarChip}]` : `Sistem Keuangan Terpadu · ${holidayTheme.sidebarChip}`}
+                  </p>
+                  <h1 className={`font-extrabold text-white tracking-tight uppercase space-y-1.5 ${titleFontClass}`}>
+                    <span className="block text-2xl xl:text-[2.1rem] leading-tight drop-shadow-sm">
+                      DATABASE &amp; LAPORAN KEUANGAN
+                    </span>
+                    <span className={`block text-xl xl:text-[1.6rem] leading-tight ${holidayTheme.titleClass}`}>
+                      PT TIKI IRHANA BERKAH
+                    </span>
+                  </h1>
+                </div>
+                {/* Hero 3D Mas TIKI mascot (switches pose AND position per theme archetype!) */}
+                <div className="shrink-0 hidden xl:flex items-center justify-center">
+                  <TikiMascotSvg
+                    route="dashboard"
+                    theme={holidayTheme}
+                    slot="login"
+                    size="lg"
+                    className={`${art.mascotAnimClass} scale-125 drop-shadow-[0_12px_20px_rgba(0,0,0,0.45)]`}
+                  />
+                </div>
               </div>
-            </div>
+            )}
 
-            <p className="text-sm xl:text-base text-white/90 leading-relaxed mb-8 max-w-xl">
+            <p className={`text-sm xl:text-base text-white/90 leading-relaxed mb-8 ${isCenteredHero ? 'max-w-lg mx-auto' : 'max-w-xl'}`}>
+              {loginAnnivRecord?.officialTagline ? (
+                <span className="block mb-2 text-xs xl:text-sm font-extrabold uppercase tracking-[0.14em] text-amber-200">
+                  “{loginAnnivRecord.officialTagline}”
+                </span>
+              ) : null}
               Catat pemasukan dan pengeluaran harian Agen Utama Kota Palu secara langsung, lalu pantau rekap Sub Agen, Corporate, Utang, bulanan, dan tahunan.
             </p>
 
@@ -401,14 +529,12 @@ export function LoginView() {
         </div>
       </div>
 
-      {/* Right Authentication Panel (themed ambient background + frosted elevated card) */}
+      {/* Authentication Panel (mirrors position + paper texture per theme archetype) */}
       <div
-        className="relative col-span-1 lg:col-span-5 flex flex-col justify-center px-5 sm:px-10 lg:px-8 xl:px-12 py-8 overflow-y-auto overflow-x-hidden"
-        style={{
-          background: `radial-gradient(ellipse 80% 50% at 90% 10%, ${holidayTheme.palette.primary}26 0%, transparent 65%),
-                       radial-gradient(ellipse 70% 50% at 10% 95%, ${holidayTheme.palette.secondary}24 0%, transparent 65%),
-                       linear-gradient(180deg, ${holidayTheme.palette.light} 0%, #F4F6FA 55%, ${holidayTheme.palette.light} 100%)`,
-        }}
+        className={`relative col-span-1 lg:col-span-5 flex flex-col justify-center px-5 sm:px-10 lg:px-8 xl:px-12 py-8 overflow-y-auto overflow-x-hidden ${
+          isMirroredLogin ? 'lg:order-1' : 'lg:order-2'
+        }`}
+        style={rightPanelStyle}
       >
         {/* Subtle floating aurora glow behind auth card */}
         <div
@@ -433,8 +559,8 @@ export function LoginView() {
 
           <HolidayLoginBadge theme={holidayTheme} mode={tab} />
 
-          {/* Frosted elevated auth card */}
-          <div className={`bg-white/92 backdrop-blur-md rounded-2xl border border-slate-200/80 shadow-xl overflow-hidden ${holidayTheme.loginCardBorderClass}`}>
+          {/* Elevated auth card — adapts surface, radius, border & shadow to theme archetype */}
+          <div className={`overflow-hidden ${authCardClass} ${isZineHero || isEditorialHero ? '' : holidayTheme.loginCardBorderClass}`}>
             <div
               className="h-1 w-full tiki-gradient-flow"
               style={{ background: holidayTheme.accentGradientStyle }}
@@ -445,7 +571,12 @@ export function LoginView() {
                 <div className="hidden lg:block mb-4">
                   <TikiLogo variant="light" size="md" />
                 </div>
-                <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight mb-1">
+                <h2
+                  className={`text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight mb-1 ${
+                    isEditorialHero ? 'italic' : ''
+                  }`}
+                  style={{ fontFamily: 'var(--tiki-font-display)' }}
+                >
                   Masuk ke Finance TIKI PLW
                 </h2>
                 <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
@@ -471,11 +602,11 @@ export function LoginView() {
               )}
 
               {/* Mode Tabs: Login / Daftar */}
-              <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-100/90 border border-slate-200 mb-5">
+              <div className={`grid grid-cols-2 gap-1 p-1 bg-slate-100/90 border border-slate-200 mb-5 ${isCenteredHero ? 'rounded-full' : isKineticHero ? 'rounded-none' : 'rounded-xl'}`}>
                 <button
                   type="button"
                   onClick={() => switchTab('login')}
-                  className={`inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                  className={`inline-flex items-center justify-center gap-1.5 py-2 px-3 ${tabButtonShape} text-xs font-bold transition-all cursor-pointer ${
                     tab === 'login'
                       ? `${holidayTheme.loginTabActiveClass} shadow-sm`
                       : 'text-slate-600 hover:text-slate-900'
@@ -487,7 +618,7 @@ export function LoginView() {
                 <button
                   type="button"
                   onClick={() => switchTab('register')}
-                  className={`inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                  className={`inline-flex items-center justify-center gap-1.5 py-2 px-3 ${tabButtonShape} text-xs font-bold transition-all cursor-pointer ${
                     tab === 'register'
                       ? `${holidayTheme.loginTabActiveClass} shadow-sm`
                       : 'text-slate-600 hover:text-slate-900'

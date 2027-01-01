@@ -28,6 +28,7 @@ import {
   formatRupiah,
 } from '../lib/formatters';
 import { downloadSubAgenReportAsJpg } from '../lib/summaryReportJpg';
+import { stripCorpExtraMarker } from '../lib/corpExtra';
 import { ExpenseDonutChart } from './ExpenseDonutChart';
 import { CategoryDetailModal } from './CategoryDetailModal';
 import { RupiahCell } from './RupiahCell';
@@ -242,7 +243,7 @@ export function SubAgenView({
       return (
         e.subAgenName.toLowerCase().includes(q) ||
         e.tx.description.toLowerCase().includes(q) ||
-        (e.tx.notes || '').toLowerCase().includes(q) ||
+        stripCorpExtraMarker(e.tx.notes).toLowerCase().includes(q) ||
         formatDateID(e.tx.date).toLowerCase().includes(q)
       );
     });
@@ -288,7 +289,7 @@ export function SubAgenView({
           dateLabel: formatDateID(e.tx.date),
           subAgenName: e.subAgenName,
           description: e.tx.description,
-          notes: e.tx.notes || '',
+          notes: stripCorpExtraMarker(e.tx.notes),
           amount: e.tx.amount,
         })),
         totalAmount,
@@ -590,7 +591,7 @@ export function SubAgenView({
                               </span>
                             )}
                           </div>
-                          {row.isCustom && isManager && onDeleteSubAgen && (
+                          {row.isCustom && onDeleteSubAgen && (
                             <button
                               type="button"
                               onClick={(e) => {
@@ -729,7 +730,7 @@ export function SubAgenView({
                     {tx.description}
                   </td>
                   <td className="px-3 py-2 text-slate-500 text-[11px] border-r border-slate-100">
-                    {tx.notes || '—'}
+                    {stripCorpExtraMarker(tx.notes) || '—'}
                   </td>
                   <td className="px-3 py-2 font-semibold text-[#DC2626] border-r border-slate-100">
                     <RupiahCell value={tx.amount} />

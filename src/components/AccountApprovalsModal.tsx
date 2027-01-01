@@ -23,6 +23,7 @@ import {
   type AppSessionUser,
   type LockableMenuRoute,
 } from '../types/finance';
+import { KARYAWAN_ALLOWED_ROUTES, NAV_ITEMS } from './Sidebar';
 import { useAuth } from '../context/AuthContext';
 import { getActiveHolidayTheme } from '../lib/holidayTheme';
 import { getHolidayTitleFontClass } from '../lib/mascotAssets';
@@ -686,21 +687,38 @@ export function AccountApprovalsModal({
                               </div>
                             ) : (
                               <div className="flex flex-wrap gap-1.5">
-                                {LOCKABLE_MENU_ITEMS.map((item) => {
-                                  const isAllowed = allowedSet.has(item.route);
-                                  const tBusy = busyKey === `menu:${acc.id}:${item.route}`;
+                                {NAV_ITEMS.map((nav) => {
+                                  const lockableItem = LOCKABLE_MENU_ITEMS.find(
+                                    (li) => li.route === nav.route
+                                  );
+                                  const shortLabel = lockableItem?.shortLabel || nav.label;
+                                  if (KARYAWAN_ALLOWED_ROUTES.has(nav.route)) {
+                                    return (
+                                      <span
+                                        key={nav.route}
+                                        title={`${nav.label} — akses dasar terbuka untuk semua akun`}
+                                        className="inline-flex items-center gap-1 px-2 py-1 rounded text-[10px] font-semibold border bg-emerald-50/70 border-emerald-200 text-emerald-700"
+                                      >
+                                        <LockOpen className="w-2.5 h-2.5" />
+                                        {shortLabel}
+                                      </span>
+                                    );
+                                  }
+                                  if (!lockableItem) return null;
+                                  const isAllowed = allowedSet.has(lockableItem.route);
+                                  const tBusy = busyKey === `menu:${acc.id}:${lockableItem.route}`;
                                   return (
                                     <button
-                                      key={item.route}
+                                      key={lockableItem.route}
                                       type="button"
                                       disabled={tBusy || acc.status !== 'approved'}
                                       onClick={() =>
-                                        void setMenuPermission(acc, item.route, !isAllowed)
+                                        void setMenuPermission(acc, lockableItem.route, !isAllowed)
                                       }
                                       title={
                                         isAllowed
-                                          ? `Klik untuk mengunci ${item.label}`
-                                          : `Klik untuk mengizinkan ${item.label}`
+                                          ? `Klik untuk mengunci ${nav.label}`
+                                          : `Klik untuk mengizinkan ${nav.label}`
                                       }
                                       className={`inline-flex items-center gap-1 px-2 py-1 rounded text-[10px] font-semibold border transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
                                         isAllowed
@@ -715,7 +733,7 @@ export function AccountApprovalsModal({
                                       ) : (
                                         <Lock className="w-2.5 h-2.5" />
                                       )}
-                                      {item.shortLabel}
+                                      {shortLabel}
                                     </button>
                                   );
                                 })}

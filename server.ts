@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import nodemailer from 'nodemailer';
+import { GoogleGenAI } from '@google/genai';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -55,7 +56,9 @@ interface FinanceStore {
   customDailyCategories: string[];
   customKhususCategories: string[];
   customSubAgens: string[];
+  customVaultCategories: string[];
   debts: Record<string, Record<string, unknown>>;
+  vaultEntries: Record<string, Record<string, unknown>>;
   trashItems: Record<string, Record<string, unknown>>;
   updatedAt: number;
 }
@@ -383,7 +386,9 @@ let financeStore: FinanceStore = {
   customDailyCategories: [],
   customKhususCategories: [],
   customSubAgens: [],
+  customVaultCategories: [],
   debts: {},
+  vaultEntries: {},
   trashItems: {},
   updatedAt: Date.now(),
 };
@@ -582,7 +587,10 @@ function initFinanceStore() {
     customDailyCategories: sanitizeStringList(loaded.customDailyCategories),
     customKhususCategories: sanitizeStringList(loaded.customKhususCategories),
     customSubAgens: sanitizeStringList(loaded.customSubAgens),
+    customVaultCategories: sanitizeStringList(loaded.customVaultCategories),
     debts: loaded.debts && typeof loaded.debts === 'object' ? loaded.debts : {},
+    vaultEntries:
+      loaded.vaultEntries && typeof loaded.vaultEntries === 'object' ? loaded.vaultEntries : {},
     trashItems:
       loaded.trashItems && typeof loaded.trashItems === 'object' ? loaded.trashItems : {},
     updatedAt: typeof loaded.updatedAt === 'number' ? loaded.updatedAt : Date.now(),
@@ -1693,6 +1701,18 @@ app.post(
       customSubAgens: Array.from(
         new Set([...financeStore.customSubAgens, ...sanitizeStringList(rawFinance.customSubAgens)])
       ),
+      customVaultCategories: Array.from(
+        new Set([
+          ...financeStore.customVaultCategories,
+          ...sanitizeStringList(rawFinance.customVaultCategories),
+        ])
+      ),
+      vaultEntries: {
+        ...financeStore.vaultEntries,
+        ...(isPlainObj(rawFinance.vaultEntries)
+          ? (rawFinance.vaultEntries as Record<string, Record<string, unknown>>)
+          : {}),
+      },
       debts: { ...financeStore.debts, ...nextDebts },
       trashItems: { ...financeStore.trashItems, ...nextTrash },
       updatedAt: Date.now(),
@@ -2053,6 +2073,707 @@ app.get('/api/weather', async (req, res) => {
       location: DEFAULT_BRANCH_GEO,
       weather: null,
     });
+  }
+});
+
+// --- Live Internet Theme Trend Engine (Google Search grounding via @google/genai) ---
+const THEME_TRENDS_CACHE_FILE = path.join(DATA_DIR, 'theme-trends-cache.json');
+const THEME_TREND_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
+const VALID_THEME_ARCHETYPES = new Set([
+  'kinetic-countdown',
+  'floral-tribute',
+  'archway-zen',
+  'bold-ticker-zine',
+  'editorial-poster',
+  'frost-stage',
+  'maritime-horizon',
+  'minimal-studio',
+]);
+const VALID_MOTION_MOODS = new Set(['energetic', 'serene', 'editorial', 'playful', 'bold']);
+
+interface CachedThemeTrendRecord {
+  key: string;
+  live: boolean;
+  aestheticName: string;
+  trendSummary: string;
+  headlineTwist: string;
+  vibeKeywords: string[];
+  socialHashtags: string[];
+  motionMood: string;
+  layoutHint?: string;
+  accentHex?: string;
+  sources: Array<{ url: string; title?: string }>;
+  fetchedAt: string;
+  expiresAt: number;
+}
+
+const themeTrendsMemCache = new Map<string, CachedThemeTrendRecord>();
+let themeTrendsLoadedFromDisk = false;
+
+function loadThemeTrendsDiskCache(): void {
+  if (themeTrendsLoadedFromDisk) return;
+  themeTrendsLoadedFromDisk = true;
+  try {
+    if (!fs.existsSync(THEME_TRENDS_CACHE_FILE)) return;
+    const raw = fs.readFileSync(THEME_TRENDS_CACHE_FILE, 'utf8');
+    const parsed = JSON.parse(raw) as Record<string, CachedThemeTrendRecord>;
+    const now = Date.now();
+    for (const [k, v] of Object.entries(parsed)) {
+      if (v && typeof v === 'object' && v.expiresAt > now) {
+        themeTrendsMemCache.set(k, v);
+      }
+    }
+  } catch {
+    // Ignore corrupt cache file
+  }
+}
+
+function persistThemeTrendsDiskCache(): void {
+  try {
+    if (!fs.existsSync(DATA_DIR)) {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+    }
+    const obj: Record<string, CachedThemeTrendRecord> = {};
+    const now = Date.now();
+    for (const [k, v] of themeTrendsMemCache.entries()) {
+      if (v.expiresAt > now) obj[k] = v;
+    }
+    fs.writeFileSync(THEME_TRENDS_CACHE_FILE, JSON.stringify(obj, null, 2), 'utf8');
+  } catch {
+    // Ignore disk persistence failures
+  }
+}
+
+let cachedGeminiClient: GoogleGenAI | null | undefined;
+function getGeminiClient(): GoogleGenAI | null {
+  if (cachedGeminiClient !== undefined) return cachedGeminiClient;
+  const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+  if (!apiKey) {
+    cachedGeminiClient = null;
+    return null;
+  }
+  cachedGeminiClient = new GoogleGenAI({
+    apiKey,
+    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+  });
+  return cachedGeminiClient;
+}
+
+function extractSafeJsonObject(rawText: string): Record<string, unknown> | null {
+  const trimmed = (rawText || '').trim();
+  if (!trimmed) return null;
+  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const candidate = fenced ? fenced[1].trim() : trimmed;
+  const start = candidate.indexOf('{');
+  const end = candidate.lastIndexOf('}');
+  if (start === -1 || end === -1 || end <= start) return null;
+  try {
+    return JSON.parse(candidate.slice(start, end + 1)) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}
+
+function extractGroundedSources(interaction: unknown): Array<{ url: string; title?: string }> {
+  const out: Array<{ url: string; title?: string }> = [];
+  const seen = new Set<string>();
+  const steps = Array.isArray((interaction as { steps?: unknown[] })?.steps)
+    ? ((interaction as { steps?: Array<Record<string, unknown>> }).steps ?? [])
+    : [];
+  for (const step of steps) {
+    if (step?.type !== 'model_output') continue;
+    const content = Array.isArray(step.content) ? (step.content as Array<Record<string, unknown>>) : [];
+    for (const block of content) {
+      if (block?.type !== 'text') continue;
+      const annotations = Array.isArray(block.annotations)
+        ? (block.annotations as Array<Record<string, unknown>>)
+        : [];
+      for (const ann of annotations) {
+        if (ann?.type === 'url_citation' && typeof ann.url === 'string') {
+          const url = ann.url.trim();
+          if (/^https?:\/\//i.test(url) && !seen.has(url)) {
+            seen.add(url);
+            const title = typeof ann.title === 'string' && ann.title.trim() ? ann.title.trim() : undefined;
+            out.push({ url, title });
+          }
+        }
+      }
+    }
+  }
+  return out.slice(0, 6);
+}
+
+app.get('/api/theme/live-trends', (_req, res) => {
+  loadThemeTrendsDiskCache();
+  const hasApiKey = Boolean((process.env.GEMINI_API_KEY || '').trim());
+  res.json({
+    ok: true,
+    configured: hasApiKey,
+    cachedEntries: themeTrendsMemCache.size,
+  });
+});
+
+app.post('/api/theme/live-trends', async (req, res) => {
+  loadThemeTrendsDiskCache();
+  const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+  const motif = String(body.motif || 'minimal').replace(/[^a-z0-9_-]/gi, '').slice(0, 40) || 'minimal';
+  const themeTitle = String(body.themeTitle || '').trim().slice(0, 120) || 'Tema TIKI FinanceHub';
+  const badgeText = String(body.badgeText || '').trim().slice(0, 80);
+  const dateISO = /^\d{4}-\d{2}-\d{2}$/.test(String(body.dateISO || ''))
+    ? String(body.dateISO)
+    : new Date().toISOString().slice(0, 10);
+  const monthName = String(body.monthName || '').trim().slice(0, 24);
+  const year = Math.min(2040, Math.max(2020, Number(body.year) || new Date().getFullYear()));
+  const isHoliday = body.isHoliday !== false;
+  const forceRefresh = Boolean(body.forceRefresh);
+
+  const cacheKey = `${dateISO}:${motif}`;
+  if (!forceRefresh) {
+    const cached = themeTrendsMemCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      res.json({ ok: true, cached: true, ...cached });
+      return;
+    }
+  }
+
+  const ai = getGeminiClient();
+  if (!ai) {
+    res.json({
+      ok: false,
+      live: false,
+      error: 'GEMINI_API_KEY belum aktif di server. Menampilkan referensi desain terkurasi.',
+      fetchedAt: new Date().toISOString(),
+      sources: [],
+    });
+    return;
+  }
+
+  const prompt = [
+    `Kamu adalah art director digital di Indonesia.`,
+    `Lakukan pencarian web terkini mengenai tren visual, konten viral, hashtag, atau kampanye kreatif yang sedang ramai di TikTok, Instagram, Threads, dan internet Indonesia untuk momen berikut:`,
+    `- Tema / Perayaan: "${themeTitle}" (${badgeText || motif})`,
+    `- Konteks tanggal: ${dateISO} (Bulan ${monthName || '-'}, Tahun ${year})`,
+    `- Jenis tema: ${isHoliday ? 'Hari Besar / Perayaan' : 'Tema Bulanan Operasional'}`,
+    `- Konteks aplikasi: Dashboard keuangan modern PT. TIKI IRHANA BERKAH (Agen Utama Kota Palu) yang ingin terasa kekinian, tidak monoton, tetap elegan & mudah dibaca.`,
+    ``,
+    `Balas HANYA dalam satu objek JSON valid (tanpa teks pembuka/penutup) dengan properti:`,
+    `{`,
+    `  "aestheticName": "Nama gaya visual modern singkat (2-4 kata)",`,
+    `  "trendSummary": "Ringkasan 1-2 kalimat dalam Bahasa Indonesia tentang apa yang sedang ramai/tren di internet/sosmed terkait momen ini.",`,
+    `  "headlineTwist": "1 kalimat headline segar kekinian untuk banner (maks 10 kata, sopan, cocok untuk TIKI PLW).",`,
+    `  "vibeKeywords": ["3-4 kata kunci gaya visual singkat"],`,
+    `  "socialHashtags": ["3-4 hashtag relevan diawali #"],`,
+    `  "motionMood": "salah satu dari: energetic | serene | editorial | playful | bold",`,
+    `  "layoutHint": "salah satu dari: kinetic-countdown | floral-tribute | archway-zen | bold-ticker-zine | editorial-poster | frost-stage | maritime-horizon | minimal-studio",`,
+    `  "accentHex": "1 kode warna hex #RRGGBB yang segar dan harmonis untuk aksen di atas latar gelap"`,
+    `}`,
+  ].join('\n');
+
+  try {
+    const interaction = await ai.interactions.create({
+      model: 'gemini-helium',
+      input: prompt,
+      tools: [{ type: 'google_search' }],
+      store: false,
+    });
+
+    const parsed = extractSafeJsonObject(interaction.output_text || '');
+    const sources = extractGroundedSources(interaction);
+
+    if (!parsed) {
+      res.status(502).json({
+        ok: false,
+        live: false,
+        error: 'Hasil pencarian tren belum terstruktur. Menampilkan referensi desain terkurasi.',
+        fetchedAt: new Date().toISOString(),
+        sources,
+      });
+      return;
+    }
+
+    const vibeKeywords = Array.isArray(parsed.vibeKeywords)
+      ? parsed.vibeKeywords.map((v) => String(v).trim()).filter(Boolean).slice(0, 4)
+      : [];
+    const socialHashtags = Array.isArray(parsed.socialHashtags)
+      ? parsed.socialHashtags
+          .map((v) => {
+            const s = String(v).trim().replace(/\s+/g, '');
+            if (!s) return '';
+            return s.startsWith('#') ? s : `#${s}`;
+          })
+          .filter(Boolean)
+          .slice(0, 4)
+      : [];
+
+    const rawMood = typeof parsed.motionMood === 'string' ? parsed.motionMood.trim() : 'editorial';
+    const rawHint = typeof parsed.layoutHint === 'string' ? parsed.layoutHint.trim() : '';
+    const rawHex = typeof parsed.accentHex === 'string' ? parsed.accentHex.trim() : '';
+
+    const record: CachedThemeTrendRecord = {
+      key: cacheKey,
+      live: true,
+      aestheticName:
+        typeof parsed.aestheticName === 'string' && parsed.aestheticName.trim()
+          ? parsed.aestheticName.trim().slice(0, 60)
+          : 'Contemporary Editorial',
+      trendSummary:
+        typeof parsed.trendSummary === 'string' && parsed.trendSummary.trim()
+          ? parsed.trendSummary.trim().slice(0, 360)
+          : `Inspirasi visual terkini untuk ${themeTitle}.`,
+      headlineTwist:
+        typeof parsed.headlineTwist === 'string' && parsed.headlineTwist.trim()
+          ? parsed.headlineTwist.trim().slice(0, 120)
+          : themeTitle,
+      vibeKeywords,
+      socialHashtags,
+      motionMood: VALID_MOTION_MOODS.has(rawMood) ? rawMood : 'editorial',
+      layoutHint: VALID_THEME_ARCHETYPES.has(rawHint) ? rawHint : undefined,
+      accentHex: /^#[0-9a-fA-F]{6}$/.test(rawHex) ? rawHex : undefined,
+      sources,
+      fetchedAt: new Date().toISOString(),
+      expiresAt: Date.now() + THEME_TREND_TTL_MS,
+    };
+
+    if (themeTrendsMemCache.size >= 120) {
+      const oldestKey = themeTrendsMemCache.keys().next().value;
+      if (oldestKey) themeTrendsMemCache.delete(oldestKey);
+    }
+    themeTrendsMemCache.set(cacheKey, record);
+    persistThemeTrendsDiskCache();
+
+    res.json({ ok: true, cached: false, ...record });
+  } catch (err) {
+    const rawDetail = err instanceof Error ? err.message : '';
+    const isQuota = /429|quota|rate|resource_exhausted/i.test(rawDetail);
+    const friendlyError = isQuota
+      ? 'Kuota pencarian tren Google sedang penuh saat ini. Menampilkan referensi desain terkurasi hingga kuota tersedia kembali.'
+      : 'Pencarian tren internet sedang terkendala sementara. Menampilkan referensi desain terkurasi.';
+    res.status(502).json({
+      ok: false,
+      live: false,
+      error: friendlyError,
+      fetchedAt: new Date().toISOString(),
+      sources: [],
+    });
+  }
+});
+
+// Automatic Official HUT TIKI Nasional & HUT RI logo + tagline resolver (zero user upload)
+const ANNIVERSARY_CACHE_FILE = path.join(DATA_DIR, 'anniversary-logos-cache.json');
+const ANNIVERSARY_IMAGE_CACHE_DIR = path.join(DATA_DIR, 'anniversary-images');
+const ANNIVERSARY_VERIFIED_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
+const ANNIVERSARY_PENDING_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours re-check automatically
+
+interface ServerAnniversaryRecord {
+  motif: 'hut_tiki' | 'hutri';
+  year: number;
+  age: number;
+  officialStatus: 'verified' | 'awaiting_release';
+  officialTheme: string;
+  officialTagline: string;
+  designerNote?: string;
+  visualSpec: string;
+  officialPalette: string[];
+  officialLogoUrl?: string;
+  officialSourceUrl: string;
+  officialSourceLabel: string;
+  guidelinesNote: string;
+  isLive: boolean;
+  fetchedAt: string;
+  expiresAt: number;
+}
+
+const KNOWN_ANNIVERSARY_RECORDS: Record<string, Omit<ServerAnniversaryRecord, 'isLive' | 'fetchedAt' | 'expiresAt'>> = {
+  'hut_tiki:2024': {
+    motif: 'hut_tiki',
+    year: 2024,
+    age: 54,
+    officialStatus: 'verified',
+    officialTheme: 'Menyala Sobatku!',
+    officialTagline: 'Menyala Sobatku!',
+    visualSpec: 'Angka 54 ekspresif penuh semangat dalam palet biru-merah-kuning khas TIKI Nasional.',
+    officialPalette: ['#002B7F', '#0040C0', '#DC2626', '#FBBF24'],
+    officialSourceUrl: 'https://www.tiki.id/',
+    officialSourceLabel: 'tiki.id · HUT ke-54 TIKI',
+    guidelinesNote: 'Mengikuti ketentuan korporat TIKI Nasional dengan ruang aman kontras bersih.',
+  },
+  'hut_tiki:2025': {
+    motif: 'hut_tiki',
+    year: 2025,
+    age: 55,
+    officialStatus: 'verified',
+    officialTheme: 'Ngirim Tanpa Skip',
+    officialTagline: 'Ngirim Tanpa Skip, Berbagi Tanpa Skip',
+    visualSpec: 'Angka 55 bergaya pixel-art warna-warni dinamis yang merepresentasikan transformasi digital & ragam layanan TIKI.',
+    officialPalette: ['#0040C0', '#DC2626', '#FBBF24', '#10B981'],
+    officialSourceUrl: 'https://www.tiki.id/',
+    officialSourceLabel: 'tiki.id · HUT ke-55 TIKI',
+    guidelinesNote: 'Gunakan zona aman kontras bersih di sekitar logo TIKI & angka perayaan tanpa mengubah proporsi.',
+  },
+  'hut_tiki:2026': {
+    motif: 'hut_tiki',
+    year: 2026,
+    age: 56,
+    officialStatus: 'verified',
+    officialTheme: '#TERU56ASSS',
+    officialTagline: '#TERU56ASSS — Terus Melaju Tanpa Batas',
+    visualSpec: 'Angka 56 menyatu ekspresif dengan akselerasi garis dinamis dalam palet biru-merah korporat TIKI Nasional.',
+    officialPalette: ['#002B7F', '#0040C0', '#DC2626', '#F59E0B'],
+    officialSourceUrl: 'https://www.tiki.id/',
+    officialSourceLabel: 'tiki.id · HUT ke-56 TIKI',
+    guidelinesNote: 'Pertahankan identitas biru tua (#002B7F) & merah (#DC2626) TIKI Nasional dengan kontras teks tinggi.',
+  },
+  'hutri:2024': {
+    motif: 'hutri',
+    year: 2024,
+    age: 79,
+    officialStatus: 'verified',
+    officialTheme: 'Nusantara Baru Indonesia Maju',
+    officialTagline: 'Nusantara Baru, Indonesia Maju',
+    visualSpec: 'Angka 79 berujung tumpul melambangkan kesinambungan dan kemajuan bersama sesuai pedoman Kemensetneg.',
+    officialPalette: ['#C8102E', '#DC2626', '#FFFFFF', '#7F1D1D'],
+    officialSourceUrl: 'https://www.setneg.go.id/',
+    officialSourceLabel: 'Kemensetneg · HUT RI ke-79',
+    guidelinesNote: 'Sesuai pedoman Kemensetneg: jaga proporsi dan warna Merah-Putih resmi tanpa distorsi.',
+  },
+  'hutri:2025': {
+    motif: 'hutri',
+    year: 2025,
+    age: 80,
+    officialStatus: 'verified',
+    officialTheme: 'Bersatu, Berdaulat, Rakyat Sejahtera, Indonesia Maju',
+    officialTagline: 'Bersatu Berdaulat, Rakyat Sejahtera, Indonesia Maju',
+    designerNote: 'Karya Bram Patria Yoshugi.',
+    visualSpec: 'Angka 80 tegas, lugas, dan dinamis bernuansa Merah-Putih sesuai pedoman identitas visual Kemensetneg.',
+    officialPalette: ['#C8102E', '#DC2626', '#FFFFFF', '#7F1D1D'],
+    officialSourceUrl: 'https://www.setneg.go.id/',
+    officialSourceLabel: 'Kemensetneg · HUT RI ke-80',
+    guidelinesNote: 'Sesuai pedoman Kemensetneg: dilarang mengubah proporsi, warna pokok Merah-Putih, atau menumpuk bayangan berlebih.',
+  },
+  'hutri:2026': {
+    motif: 'hutri',
+    year: 2026,
+    age: 81,
+    officialStatus: 'verified',
+    officialTheme: 'Indonesia Berdaulat, Adil, dan Makmur',
+    officialTagline: 'Indonesia Berdaulat, Adil, dan Makmur',
+    designerNote: 'Karya Fajar Novario (polling publik Kemensetneg 44,73%).',
+    visualSpec: 'Angka 8 bersilang/terhubung ke angka 1 terinspirasi eksplorasi motif tradisional Nusantara sebagai simbol gotong royong.',
+    officialPalette: ['#C8102E', '#991B1B', '#FFFFFF', '#FDE68A'],
+    officialSourceUrl: 'https://logohutri.istanapresiden.go.id/81',
+    officialSourceLabel: 'logohutri.istanapresiden.go.id/81',
+    guidelinesNote: 'Gunakan file resmi Kemensetneg pada zona aman bersih tanpa distorsi maupun perubahan warna resmi.',
+  },
+};
+
+const anniversaryMemCache = new Map<string, ServerAnniversaryRecord>();
+let anniversaryDiskLoaded = false;
+
+function loadAnniversaryDiskCache(): void {
+  if (anniversaryDiskLoaded) return;
+  anniversaryDiskLoaded = true;
+  try {
+    if (!fs.existsSync(ANNIVERSARY_CACHE_FILE)) return;
+    const raw = fs.readFileSync(ANNIVERSARY_CACHE_FILE, 'utf8');
+    const parsed = JSON.parse(raw) as Record<string, ServerAnniversaryRecord>;
+    const now = Date.now();
+    for (const [k, v] of Object.entries(parsed)) {
+      if (v && typeof v === 'object' && v.expiresAt > now) {
+        anniversaryMemCache.set(k, v);
+      }
+    }
+  } catch {
+    // Ignore corrupt cache file
+  }
+}
+
+function persistAnniversaryDiskCache(): void {
+  try {
+    if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+    const out: Record<string, ServerAnniversaryRecord> = {};
+    const now = Date.now();
+    for (const [k, v] of anniversaryMemCache.entries()) {
+      if (v.expiresAt > now) out[k] = v;
+    }
+    fs.writeFileSync(ANNIVERSARY_CACHE_FILE, JSON.stringify(out, null, 2), 'utf8');
+  } catch {
+    // Ignore persistence errors
+  }
+}
+
+function buildFallbackServerAnniversary(motif: 'hut_tiki' | 'hutri', year: number): ServerAnniversaryRecord {
+  const age = motif === 'hut_tiki' ? Math.max(1, year - 1970) : Math.max(1, year - 1945);
+  const nowIso = new Date().toISOString();
+  if (motif === 'hut_tiki') {
+    return {
+      motif,
+      year,
+      age,
+      officialStatus: 'awaiting_release',
+      officialTheme: `HUT ke-${age} TIKI Nasional`,
+      officialTagline: `Melaju Lebih Cepat Bersama TIKI ke-${age}`,
+      visualSpec: `Lencana angka ${age} mengikuti ketentuan korporat TIKI Nasional (biru #002B7F, biru terang #0040C0, merah #DC2626, zona aman putih bersih).`,
+      officialPalette: ['#002B7F', '#0040C0', '#DC2626', '#FFFFFF'],
+      officialSourceUrl: 'https://www.tiki.id/',
+      officialSourceLabel: 'Portal Resmi TIKI (tiki.id)',
+      guidelinesNote: `Menunggu rilis resmi HUT ke-${age} TIKI untuk ${year}. Sistem memeriksa otomatis secara berkala.`,
+      isLive: false,
+      fetchedAt: nowIso,
+      expiresAt: Date.now() + ANNIVERSARY_PENDING_TTL_MS,
+    };
+  }
+  return {
+    motif,
+    year,
+    age,
+    officialStatus: 'awaiting_release',
+    officialTheme: `HUT RI ke-${age}`,
+    officialTagline: `Dirgahayu Republik Indonesia ke-${age}`,
+    visualSpec: `Lencana angka ${age} bernuansa Merah-Putih berpedoman pada identitas kenegaraan Kemensetneg RI.`,
+    officialPalette: ['#C8102E', '#991B1B', '#FFFFFF', '#FDE68A'],
+    officialSourceUrl: 'https://www.setneg.go.id/',
+    officialSourceLabel: 'Portal Resmi Kemensetneg (setneg.go.id)',
+    guidelinesNote: `Menunggu rilis resmi HUT RI ke-${age} dari Kemensetneg untuk ${year}. Sistem memeriksa otomatis secara berkala.`,
+    isLive: false,
+    fetchedAt: nowIso,
+    expiresAt: Date.now() + ANNIVERSARY_PENDING_TTL_MS,
+  };
+}
+
+function isSafeExternalImageUrl(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (!/^https:\/\//i.test(trimmed)) return undefined;
+  try {
+    const u = new URL(trimmed);
+    const host = u.hostname.toLowerCase();
+    if (
+      host === 'localhost' ||
+      host.startsWith('127.') ||
+      host.startsWith('10.') ||
+      host.startsWith('192.168.') ||
+      host.startsWith('169.254.') ||
+      host.endsWith('.local')
+    ) {
+      return undefined;
+    }
+    if (!/\.(png|svg|webp|jpe?g)(\?|$)/i.test(u.pathname + u.search)) {
+      return undefined;
+    }
+    return u.toString();
+  } catch {
+    return undefined;
+  }
+}
+
+app.get('/api/anniversary/official', async (req, res) => {
+  loadAnniversaryDiskCache();
+  const rawMotif = String(req.query.motif || '').trim();
+  const motif: 'hut_tiki' | 'hutri' | null =
+    rawMotif === 'hut_tiki' || rawMotif === 'hutri' ? rawMotif : null;
+  if (!motif) {
+    res.status(400).json({ ok: false, error: 'Parameter motif tidak valid.' });
+    return;
+  }
+  const yearNum = Math.floor(Number(req.query.year) || new Date().getFullYear());
+  const year = Math.min(2040, Math.max(2020, yearNum));
+  const key = `${motif}:${year}`;
+
+  const known = KNOWN_ANNIVERSARY_RECORDS[key];
+  if (known) {
+    const rec: ServerAnniversaryRecord = {
+      ...known,
+      isLive: false,
+      fetchedAt: new Date().toISOString(),
+      expiresAt: Date.now() + ANNIVERSARY_VERIFIED_TTL_MS,
+    };
+    res.json({ ok: true, cached: true, ...rec });
+    return;
+  }
+
+  const cached = anniversaryMemCache.get(key);
+  if (cached && cached.expiresAt > Date.now()) {
+    res.json({ ok: true, cached: true, ...cached });
+    return;
+  }
+
+  const fallback = buildFallbackServerAnniversary(motif, year);
+  const ai = getGeminiClient();
+  if (!ai) {
+    res.json({ ok: true, cached: false, ...fallback });
+    return;
+  }
+
+  const age = fallback.age;
+  const searchPrompt =
+    motif === 'hut_tiki'
+      ? [
+          `Cari informasi resmi terbaru di internet mengenai logo, tema, dan tagline HUT ke-${age} TIKI (PT Citra Van Titipan Kilat, tahun ${year}).`,
+          `Balas HANYA JSON valid:`,
+          `{`,
+          `  "released": true/false (true HANYA jika tema/logo resmi tahun ${year} benar-benar sudah dirilis oleh tiki.id atau berita resmi),`,
+          `  "officialTheme": "tema resmi HUT ke-${age} TIKI jika sudah dirilis, kosong jika belum",`,
+          `  "officialTagline": "tagline resmi singkat jika sudah dirilis, kosong jika belum",`,
+          `  "visualSpec": "deskripsi singkat bentuk/warna logo HUT ke-${age} TIKI jika sudah dirilis",`,
+          `  "dominantColors": ["#002B7F", "#DC2626"],`,
+          `  "logoImageUrl": "URL HTTPS langsung ke file .png/.svg/.webp logo resmi jika ada yang benar-benar terverifikasi, atau null",`,
+          `  "sourceUrl": "URL sumber resmi jika ada"`,
+          `}`,
+        ].join('\n')
+      : [
+          `Cari informasi resmi terbaru di internet dari Kementerian Sekretariat Negara (setneg.go.id / istanapresiden.go.id / komdigi.go.id) mengenai logo, tema, dan tagline resmi HUT ke-${age} Kemerdekaan RI tahun ${year}.`,
+          `Balas HANYA JSON valid:`,
+          `{`,
+          `  "released": true/false (true HANYA jika tema/logo resmi tahun ${year} benar-benar sudah diumumkan pemerintah),`,
+          `  "officialTheme": "tema resmi HUT RI ke-${age} jika sudah dirilis, kosong jika belum",`,
+          `  "officialTagline": "tagline resmi singkat jika sudah dirilis, kosong jika belum",`,
+          `  "designerNote": "nama desainer resmi jika ada",`,
+          `  "visualSpec": "deskripsi singkat bentuk/filosofi logo HUT RI ke-${age} jika sudah dirilis",`,
+          `  "dominantColors": ["#C8102E", "#FFFFFF"],`,
+          `  "logoImageUrl": "URL HTTPS langsung ke file .png/.svg/.webp logo resmi jika ada yang benar-benar terverifikasi, atau null",`,
+          `  "sourceUrl": "URL sumber resmi pemerintah jika ada"`,
+          `}`,
+        ].join('\n');
+
+  try {
+    const interaction = await ai.interactions.create({
+      model: 'gemini-helium',
+      input: searchPrompt,
+      tools: [{ type: 'google_search' }],
+      store: false,
+    });
+    const parsed = extractSafeJsonObject(interaction.output_text || '');
+    const sources = extractGroundedSources(interaction);
+
+    if (parsed && parsed.released === true && typeof parsed.officialTheme === 'string' && parsed.officialTheme.trim()) {
+      const safeColors = Array.isArray(parsed.dominantColors)
+        ? parsed.dominantColors
+            .map((c) => String(c).trim())
+            .filter((c) => /^#[0-9a-fA-F]{6}$/.test(c))
+            .slice(0, 4)
+        : fallback.officialPalette;
+      const safeLogoUrl = isSafeExternalImageUrl(parsed.logoImageUrl);
+      const srcUrl =
+        typeof parsed.sourceUrl === 'string' && /^https?:\/\//i.test(parsed.sourceUrl.trim())
+          ? parsed.sourceUrl.trim()
+          : sources[0]?.url || fallback.officialSourceUrl;
+      const srcLabel = sources[0]?.title || fallback.officialSourceLabel;
+
+      const verified: ServerAnniversaryRecord = {
+        motif,
+        year,
+        age,
+        officialStatus: 'verified',
+        officialTheme: parsed.officialTheme.trim().slice(0, 140),
+        officialTagline:
+          typeof parsed.officialTagline === 'string' && parsed.officialTagline.trim()
+            ? parsed.officialTagline.trim().slice(0, 160)
+            : parsed.officialTheme.trim().slice(0, 140),
+        designerNote:
+          typeof parsed.designerNote === 'string' && parsed.designerNote.trim()
+            ? parsed.designerNote.trim().slice(0, 160)
+            : undefined,
+        visualSpec:
+          typeof parsed.visualSpec === 'string' && parsed.visualSpec.trim()
+            ? parsed.visualSpec.trim().slice(0, 260)
+            : fallback.visualSpec,
+        officialPalette: safeColors.length >= 2 ? safeColors : fallback.officialPalette,
+        officialLogoUrl: safeLogoUrl,
+        officialSourceUrl: srcUrl,
+        officialSourceLabel: srcLabel.slice(0, 90),
+        guidelinesNote:
+          motif === 'hut_tiki'
+            ? `Mengikuti ketentuan korporat TIKI Nasional untuk HUT ke-${age} (${year}).`
+            : `Mengikuti pedoman identitas visual resmi Kemensetneg RI untuk HUT RI ke-${age} (${year}).`,
+        isLive: true,
+        fetchedAt: new Date().toISOString(),
+        expiresAt: Date.now() + ANNIVERSARY_VERIFIED_TTL_MS,
+      };
+      anniversaryMemCache.set(key, verified);
+      persistAnniversaryDiskCache();
+      res.json({ ok: true, cached: false, ...verified });
+      return;
+    }
+
+    // Not officially released yet — cache for 24h so we re-check automatically
+    anniversaryMemCache.set(key, fallback);
+    persistAnniversaryDiskCache();
+    res.json({ ok: true, cached: false, ...fallback });
+  } catch {
+    res.json({ ok: true, cached: false, ...fallback });
+  }
+});
+
+app.get('/api/anniversary/logo-image', async (req, res) => {
+  loadAnniversaryDiskCache();
+  const rawMotif = String(req.query.motif || '').trim();
+  const motif: 'hut_tiki' | 'hutri' | null =
+    rawMotif === 'hut_tiki' || rawMotif === 'hutri' ? rawMotif : null;
+  if (!motif) {
+    res.status(400).end();
+    return;
+  }
+  const year = Math.min(2040, Math.max(2020, Math.floor(Number(req.query.year) || new Date().getFullYear())));
+  const key = `${motif}:${year}`;
+  const rec = anniversaryMemCache.get(key);
+  const logoUrl = rec?.officialLogoUrl;
+  if (!logoUrl || !isSafeExternalImageUrl(logoUrl)) {
+    res.status(404).end();
+    return;
+  }
+
+  const cacheFile = path.join(ANNIVERSARY_IMAGE_CACHE_DIR, `${motif}_${year}.bin`);
+  const metaFile = path.join(ANNIVERSARY_IMAGE_CACHE_DIR, `${motif}_${year}.json`);
+  try {
+    if (fs.existsSync(cacheFile) && fs.existsSync(metaFile)) {
+      const meta = JSON.parse(fs.readFileSync(metaFile, 'utf8')) as { mime?: string };
+      if (meta.mime && /^image\/(png|jpeg|webp|svg\+xml)$/i.test(meta.mime)) {
+        res.setHeader('Content-Type', meta.mime);
+        res.setHeader('Cache-Control', 'public, max-age=86400');
+        res.send(fs.readFileSync(cacheFile));
+        return;
+      }
+    }
+  } catch {
+    // Re-fetch cleanly
+  }
+
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 6000);
+    const upstream = await fetch(logoUrl, {
+      signal: controller.signal,
+      headers: { 'User-Agent': 'TIKI-FinanceHub-LogoFetcher/1.0' },
+    });
+    clearTimeout(timer);
+    if (!upstream.ok) {
+      res.status(404).end();
+      return;
+    }
+    const contentType = (upstream.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+    if (!/^image\/(png|jpeg|webp|svg\+xml)$/.test(contentType)) {
+      res.status(404).end();
+      return;
+    }
+    const buf = Buffer.from(await upstream.arrayBuffer());
+    if (buf.length === 0 || buf.length > 1_500_000) {
+      res.status(404).end();
+      return;
+    }
+    if (contentType === 'image/svg+xml' && /<script|on\w+=/i.test(buf.toString('utf8'))) {
+      res.status(404).end();
+      return;
+    }
+    if (!fs.existsSync(ANNIVERSARY_IMAGE_CACHE_DIR)) {
+      fs.mkdirSync(ANNIVERSARY_IMAGE_CACHE_DIR, { recursive: true });
+    }
+    fs.writeFileSync(cacheFile, buf);
+    fs.writeFileSync(metaFile, JSON.stringify({ mime: contentType, sourceUrl: logoUrl }));
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    res.send(buf);
+  } catch {
+    res.status(404).end();
   }
 });
 
@@ -2508,6 +3229,7 @@ app.post('/api/auth/email/link-google', checkCsrf, async (req, res) => {
   const clash = accounts.find(
     (a) =>
       a.id !== active.account.id &&
+      !(active.account.isBuiltIn && a.isBuiltIn) &&
       (a.googleUid === googleUser.localId ||
         (a.googleEmail && a.googleEmail.toLowerCase() === googleUser.email.toLowerCase()))
   );
@@ -2993,7 +3715,9 @@ app.post('/api/accounts/reconcile-from-cloud', checkCsrf, async (req, res) => {
   if (!listAcc.ok) {
     const emailLower = (googleUser.email || '').trim().toLowerCase();
     const isBootstrap =
-      emailLower === 'frzznaim@gmail.com' || emailLower === 'frzzberkas@gmail.com';
+      emailLower === 'frzznaim@gmail.com' ||
+      emailLower === 'frzzberkas@gmail.com' ||
+      emailLower === 'frzzundip@gmail.com';
     const rawMsg = (() => {
       if (!listAcc.errorDetail) return '';
       try {
@@ -3003,30 +3727,23 @@ app.post('/api/accounts/reconcile-from-cloud', checkCsrf, async (req, res) => {
         return '';
       }
     })();
-    let probeNote = '';
     if (listAcc.status === 403) {
-      const [probeMenus, probeTx, probeOwnUser] = await Promise.all([
-        listFirestoreCollectionWithToken('menus', idToken, 1),
-        listFirestoreCollectionWithToken('transactions', idToken, 1),
-        fetchFirestoreDocWithToken('users', googleUser.localId, idToken),
-      ]);
-      const probeParts = [
-        `menus:${probeMenus.ok ? 'OK' : probeMenus.status}`,
-        `transactions:${probeTx.ok ? 'OK' : probeTx.status}`,
-        `users/self:${probeOwnUser ? 'OK' : 'NO'}`,
-        `email_verified:${googleUser.emailVerified ? 'true' : 'false'}`,
-      ];
-      probeNote = ` [${probeParts.join(', ')}]`;
-      console.warn(`[cloud-sync] appAccounts 403 probe for ${googleUser.email}:`, probeParts.join(', '));
+      console.warn(
+        `[cloud-sync] appAccounts 403 (non-admin or pending rules) for ${googleUser.email} (bootstrap=${isBootstrap})`
+      );
+      res.json({
+        ok: true,
+        cloudAdminMissing: true,
+        restoredCount: 0,
+        updatedCount: 0,
+        accounts: accounts.map(toPublicAccount),
+        pendingCount: countPendingTotal(),
+      });
+      return;
     }
     const detailSuffix = rawMsg ? ` (${rawMsg})` : '';
-    res.status(listAcc.status === 403 ? 403 : 502).json({
-      error:
-        listAcc.status === 403
-          ? isBootstrap
-            ? `Email ${googleUser.email} sudah Admin, tetapi Firestore menolak pembacaan appAccounts${detailSuffix}. Pastikan Rules terbaru sudah aktif di database ${firebaseDatabaseId}.${probeNote}`
-            : `Akun Google (${googleUser.email}) belum memiliki izin Admin di Cloud Firestore Rules. Hubungkan dengan frzznaim@gmail.com / frzzberkas@gmail.com atau beri izin Admin pada /admins/${googleUser.localId}.`
-          : `Gagal membaca daftar akun dari Cloud Firestore${detailSuffix}.`,
+    res.status(502).json({
+      error: `Gagal membaca daftar akun dari Cloud Firestore${detailSuffix}.`,
     });
     return;
   }
@@ -3720,7 +4437,7 @@ app.get('/api/data/snapshot', (req, res) => {
   const transactions = Object.values(financeStore.transactions).filter((tx) => {
     const id = String(tx.id || '');
     if (!canSeeKhusus && id.startsWith('monthly_dir_')) return false;
-    if (yearParam >= 2000 && yearParam <= 2100 && Number(tx.year) !== yearParam) return false;
+    if (yearParam >= 2000 && yearParam <= 2100 && Number(tx.year) > yearParam) return false;
     return true;
   });
   const corporateCompanies = Object.values(financeStore.corporateCompanies);
@@ -3735,7 +4452,9 @@ app.get('/api/data/snapshot', (req, res) => {
     customDailyCategories: financeStore.customDailyCategories,
     customKhususCategories: canSeeKhusus ? financeStore.customKhususCategories : [],
     customSubAgens: financeStore.customSubAgens,
+    customVaultCategories: financeStore.customVaultCategories,
     debts,
+    vaultEntries: Object.values(financeStore.vaultEntries),
     updatedAt: financeStore.updatedAt,
   });
 });
@@ -3967,12 +4686,6 @@ app.delete('/api/data/transactions/:id', checkCsrf, (req, res) => {
     res.status(403).json({ error: 'Anda tidak memiliki akses ke Keuangan Khusus.' });
     return;
   }
-  const isManager = user.role === 'direktur' || user.role === 'admin';
-  const isOwner = existing.createdBy === (user.googleUid || user.id);
-  if (!isManager && (existing.status === 'terverifikasi' || !isOwner)) {
-    res.status(403).json({ error: 'Tidak memiliki izin untuk menghapus transaksi ini.' });
-    return;
-  }
   const wasCorporate = isServerCorporateShipmentTx(existing);
   const wasCod = isServerCodShipmentTx(existing);
   const oldDate = String(existing.date || '');
@@ -4113,14 +4826,14 @@ app.patch('/api/data/corporate-companies/:id', checkCsrf, (req, res) => {
 });
 
 app.delete('/api/data/corporate-companies/:id', checkCsrf, (req, res) => {
-  const manager = requireDirekturOrAdmin(req, res);
-  if (!manager) return;
+  const user = requireApprovedSession(req, res);
+  if (!user) return;
   delete financeStore.corporateCompanies[req.params.id];
   saveFinanceStore();
   broadcastLiveEvent('company:deleted', {
     id: req.params.id,
-    actorId: manager.id,
-    actorName: manager.displayName,
+    actorId: user.id,
+    actorName: user.displayName,
     updatedAt: financeStore.updatedAt,
   });
   res.json({ ok: true });
@@ -4279,8 +4992,8 @@ app.post('/api/data/sub-agens', checkCsrf, (req, res) => {
 });
 
 app.delete('/api/data/sub-agens/:name', checkCsrf, (req, res) => {
-  const manager = requireDirekturOrAdmin(req, res);
-  if (!manager) return;
+  const user = requireApprovedSession(req, res);
+  if (!user) return;
   const target = decodeURIComponent(req.params.name || '').trim().toLowerCase();
   const next = financeStore.customSubAgens.filter((s) => s.toLowerCase() !== target);
   if (next.length !== financeStore.customSubAgens.length) {
@@ -4288,12 +5001,232 @@ app.delete('/api/data/sub-agens/:name', checkCsrf, (req, res) => {
     saveFinanceStore();
     broadcastLiveEvent('sub_agens:updated', {
       subAgens: financeStore.customSubAgens,
-      actorId: manager.id,
-      actorName: manager.displayName,
+      actorId: user.id,
+      actorName: user.displayName,
       updatedAt: financeStore.updatedAt,
     });
   }
   res.json({ ok: true, subAgens: financeStore.customSubAgens });
+});
+
+// Vault / Brankas categories & entries (accessible to all approved accounts)
+function sanitizeVaultBucket(raw: unknown): 'tunai_penjualan' | 'sedekah' | 'lainnya' | null {
+  return raw === 'tunai_penjualan' || raw === 'sedekah' || raw === 'lainnya' ? raw : null;
+}
+
+function defaultVaultCategory(bucket: 'tunai_penjualan' | 'sedekah' | 'lainnya', raw?: unknown): string {
+  const clean = typeof raw === 'string' ? raw.trim().slice(0, 60) : '';
+  if (bucket === 'tunai_penjualan') return 'Tunai Penjualan';
+  if (bucket === 'sedekah') return 'Sedekah';
+  return clean || 'Uang Lainnya';
+}
+
+app.get('/api/data/vault/entries', (req, res) => {
+  const user = requireApprovedSession(req, res);
+  if (!user) return;
+  res.json({
+    entries: Object.values(financeStore.vaultEntries),
+    categories: financeStore.customVaultCategories,
+  });
+});
+
+app.post('/api/data/vault/categories', checkCsrf, (req, res) => {
+  const user = requireApprovedSession(req, res);
+  if (!user) return;
+  const b = (req.body || {}) as { name?: unknown };
+  const name = typeof b.name === 'string' ? b.name.trim().slice(0, 60) : '';
+  if (name.length < 2) {
+    res.status(400).json({ error: 'Nama kategori brankas minimal 2 karakter.' });
+    return;
+  }
+  const exists = financeStore.customVaultCategories.some((c) => c.toLowerCase() === name.toLowerCase());
+  if (!exists) {
+    financeStore.customVaultCategories = [...financeStore.customVaultCategories, name].slice(0, 50);
+    saveFinanceStore();
+    broadcastLiveEvent('vault_categories:updated', {
+      categories: financeStore.customVaultCategories,
+      actorId: user.id,
+      actorName: user.displayName,
+      updatedAt: financeStore.updatedAt,
+    });
+  }
+  res.json({ ok: true, categories: financeStore.customVaultCategories });
+});
+
+app.delete('/api/data/vault/categories/:name', checkCsrf, (req, res) => {
+  const user = requireApprovedSession(req, res);
+  if (!user) return;
+  const target = decodeURIComponent(req.params.name || '').trim().toLowerCase();
+  const next = financeStore.customVaultCategories.filter((c) => c.toLowerCase() !== target);
+  if (next.length !== financeStore.customVaultCategories.length) {
+    financeStore.customVaultCategories = next;
+    saveFinanceStore();
+    broadcastLiveEvent('vault_categories:updated', {
+      categories: financeStore.customVaultCategories,
+      actorId: user.id,
+      actorName: user.displayName,
+      updatedAt: financeStore.updatedAt,
+    });
+  }
+  res.json({ ok: true, categories: financeStore.customVaultCategories });
+});
+
+app.post('/api/data/vault/entries', checkCsrf, (req, res) => {
+  const user = requireApprovedSession(req, res);
+  if (!user) return;
+  const b = (req.body || {}) as Record<string, unknown>;
+  const bucket = sanitizeVaultBucket(b.bucket);
+  if (!bucket) {
+    res.status(400).json({ error: 'Kantong brankas tidak valid.' });
+    return;
+  }
+  const direction = b.direction === 'masuk' ? 'masuk' : b.direction === 'keluar' ? 'keluar' : null;
+  if (!direction) {
+    res.status(400).json({ error: 'Arah mutasi (masuk/keluar) tidak valid.' });
+    return;
+  }
+  const amount = Math.round(Number(b.amount));
+  if (!Number.isFinite(amount) || amount <= 0 || amount > 999_999_999_999) {
+    res.status(400).json({ error: 'Nominal harus lebih dari Rp 0.' });
+    return;
+  }
+  const date = typeof b.date === 'string' ? b.date.trim() : '';
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    res.status(400).json({ error: 'Format tanggal tidak valid.' });
+    return;
+  }
+  const description = String(b.description || '').trim().slice(0, 240);
+  if (!description) {
+    res.status(400).json({ error: 'Uraian / keterangan mutasi wajib diisi.' });
+    return;
+  }
+  const notes = String(b.notes || '').trim().slice(0, 400);
+  const category = defaultVaultCategory(bucket, b.category);
+  const source =
+    b.source === 'pinjaman' || b.source === 'bayar_pinjaman' || b.source === 'setoran_harian'
+      ? b.source
+      : 'manual';
+  const nowMs = Date.now();
+  const tzMeta = getRequestTzMeta(req);
+  const id = sanitizeSafeId(
+    typeof b.customId === 'string' && b.customId.trim()
+      ? b.customId.trim()
+      : `vault_${nowMs.toString(36)}_${crypto.randomBytes(3).toString('hex')}`,
+    'vault'
+  );
+  const [y, m] = date.split('-').map(Number);
+  const entry: Record<string, unknown> = {
+    id,
+    bucket,
+    category,
+    direction,
+    amount,
+    date,
+    year: y,
+    month: m,
+    description,
+    notes,
+    source,
+    createdBy: user.googleUid || user.id,
+    createdByName: user.displayName,
+    updatedBy: user.googleUid || user.id,
+    updatedByName: user.displayName,
+    updatedTz: tzMeta.updatedTz,
+    updatedTzId: tzMeta.updatedTzId,
+    createdAtMs: nowMs,
+    updatedAtMs: nowMs,
+  };
+  if (typeof b.linkedDebtId === 'string' && b.linkedDebtId.trim()) {
+    entry.linkedDebtId = sanitizeSafeId(b.linkedDebtId.trim(), 'debt');
+  }
+  if (typeof b.linkedPaymentId === 'string' && b.linkedPaymentId.trim()) {
+    entry.linkedPaymentId = sanitizeSafeId(b.linkedPaymentId.trim(), 'pay');
+  }
+  financeStore.vaultEntries[id] = entry;
+  saveFinanceStore();
+  broadcastLiveEvent('vault:upserted', {
+    entry,
+    kind: 'created',
+    actorId: user.id,
+    actorName: user.displayName,
+    updatedAt: financeStore.updatedAt,
+  });
+  res.status(201).json({ ok: true, entry });
+});
+
+app.patch('/api/data/vault/entries/:id', checkCsrf, (req, res) => {
+  const user = requireApprovedSession(req, res);
+  if (!user) return;
+  const id = req.params.id;
+  const existing = financeStore.vaultEntries[id];
+  if (!existing) {
+    res.status(404).json({ error: 'Mutasi brankas tidak ditemukan.' });
+    return;
+  }
+  const b = (req.body || {}) as Record<string, unknown>;
+  const bucket = sanitizeVaultBucket(b.bucket) || (existing.bucket as 'tunai_penjualan' | 'sedekah' | 'lainnya');
+  const direction = b.direction === 'masuk' || b.direction === 'keluar' ? b.direction : existing.direction;
+  const amount = b.amount !== undefined ? Math.round(Number(b.amount)) : Number(existing.amount);
+  if (!Number.isFinite(amount) || amount <= 0 || amount > 999_999_999_999) {
+    res.status(400).json({ error: 'Nominal harus lebih dari Rp 0.' });
+    return;
+  }
+  const date = typeof b.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(b.date.trim()) ? b.date.trim() : String(existing.date);
+  const [y, m] = date.split('-').map(Number);
+  const description = b.description !== undefined ? String(b.description).trim().slice(0, 240) : String(existing.description);
+  if (!description) {
+    res.status(400).json({ error: 'Uraian mutasi wajib diisi.' });
+    return;
+  }
+  const notes = b.notes !== undefined ? String(b.notes).trim().slice(0, 400) : String(existing.notes || '');
+  const category = defaultVaultCategory(bucket, b.category !== undefined ? b.category : existing.category);
+  const tzMeta = getRequestTzMeta(req);
+  const updated: Record<string, unknown> = {
+    ...existing,
+    bucket,
+    category,
+    direction,
+    amount,
+    date,
+    year: y,
+    month: m,
+    description,
+    notes,
+    updatedBy: user.googleUid || user.id,
+    updatedByName: user.displayName,
+    updatedTz: tzMeta.updatedTz,
+    updatedTzId: tzMeta.updatedTzId,
+    updatedAtMs: Date.now(),
+  };
+  financeStore.vaultEntries[id] = updated;
+  saveFinanceStore();
+  broadcastLiveEvent('vault:upserted', {
+    entry: updated,
+    kind: 'updated',
+    actorId: user.id,
+    actorName: user.displayName,
+    updatedAt: financeStore.updatedAt,
+  });
+  res.json({ ok: true, entry: updated });
+});
+
+app.delete('/api/data/vault/entries/:id', checkCsrf, (req, res) => {
+  const user = requireApprovedSession(req, res);
+  if (!user) return;
+  const id = req.params.id;
+  if (!financeStore.vaultEntries[id]) {
+    res.json({ ok: true });
+    return;
+  }
+  delete financeStore.vaultEntries[id];
+  saveFinanceStore();
+  broadcastLiveEvent('vault:deleted', {
+    id,
+    actorId: user.id,
+    actorName: user.displayName,
+    updatedAt: financeStore.updatedAt,
+  });
+  res.json({ ok: true });
 });
 
 // Unified Debt / Pinjam Uang tracking (daily + khusus)
@@ -4385,9 +5318,54 @@ app.post('/api/data/debts', checkCsrf, (req, res) => {
     updatedAtMs: nowMs,
   };
 
+  const vaultSourceBucket = sanitizeVaultBucket(b.vaultSourceBucket);
+  const vaultSourceCategory = vaultSourceBucket
+    ? defaultVaultCategory(vaultSourceBucket, b.vaultSourceCategory)
+    : undefined;
+  let createdVaultEntry: Record<string, unknown> | undefined;
+  if (vaultSourceBucket) {
+    const vaultEntryId = sanitizeSafeId(`vault_loan_${suffix}`, 'vault');
+    createdVaultEntry = {
+      id: vaultEntryId,
+      bucket: vaultSourceBucket,
+      category: vaultSourceCategory || 'Uang Lainnya',
+      direction: 'keluar',
+      amount,
+      date: borrowDate,
+      year: y,
+      month: m,
+      description: `Pinjaman ke ${scope === 'khusus' ? 'Keuangan Khusus' : 'Laporan Harian'}`,
+      notes: notes || `Dipinjam dari brankas (${vaultSourceCategory})`,
+      source: 'pinjaman',
+      linkedDebtId: debtId,
+      createdBy: user.googleUid || user.id,
+      createdByName: user.displayName,
+      updatedBy: user.googleUid || user.id,
+      updatedByName: user.displayName,
+      updatedTz: tzMeta.updatedTz,
+      updatedTzId: tzMeta.updatedTzId,
+      createdAtMs: nowMs,
+      updatedAtMs: nowMs,
+    };
+    debt.vaultSourceBucket = vaultSourceBucket;
+    debt.vaultSourceCategory = vaultSourceCategory;
+    debt.vaultEntryId = vaultEntryId;
+    financeStore.vaultEntries[vaultEntryId] = createdVaultEntry;
+  }
+
   financeStore.transactions[borrowTxId] = borrowTx;
   financeStore.debts[debtId] = debt;
   saveFinanceStore();
+
+  if (createdVaultEntry) {
+    broadcastLiveEvent('vault:upserted', {
+      entry: createdVaultEntry,
+      kind: 'created',
+      actorId: user.id,
+      actorName: user.displayName,
+      updatedAt: financeStore.updatedAt,
+    });
+  }
 
   const requireKhusus = scope === 'khusus';
   broadcastLiveEvent(
@@ -4580,6 +5558,37 @@ app.post('/api/data/debts/:id/payments', checkCsrf, (req, res) => {
   const nextPayments = [...currentPayments, paymentRecord];
   const nextStatus = computeServerDebtStatus(totalAmount, newPaidTotal);
 
+  let createdVaultEntry: Record<string, unknown> | undefined;
+  const debtVaultBucket = sanitizeVaultBucket(existing.vaultSourceBucket);
+  if (debtVaultBucket) {
+    const vaultEntryId = sanitizeSafeId(`vault_pay_${paymentId}`, 'vault');
+    const vaultCat = defaultVaultCategory(debtVaultBucket, existing.vaultSourceCategory);
+    createdVaultEntry = {
+      id: vaultEntryId,
+      bucket: debtVaultBucket,
+      category: vaultCat,
+      direction: 'masuk',
+      amount: payAmount,
+      date: paidDate,
+      year: y,
+      month: m,
+      description: `Pengembalian pinjaman dari ${scope === 'khusus' ? 'Keuangan Khusus' : 'Laporan Harian'}`,
+      notes: payNotes || `Cicilan utang brankas (${vaultCat})`,
+      source: 'bayar_pinjaman',
+      linkedDebtId: debtId,
+      linkedPaymentId: paymentId,
+      createdBy: user.googleUid || user.id,
+      createdByName: user.displayName,
+      updatedBy: user.googleUid || user.id,
+      updatedByName: user.displayName,
+      updatedTz: tzMeta.updatedTz,
+      updatedTzId: tzMeta.updatedTzId,
+      createdAtMs: nowMs,
+      updatedAtMs: nowMs,
+    };
+    financeStore.vaultEntries[vaultEntryId] = createdVaultEntry;
+  }
+
   financeStore.transactions[repayTxId] = repayTx;
   existing.payments = nextPayments;
   existing.status = nextStatus;
@@ -4618,7 +5627,16 @@ app.post('/api/data/debts/:id/payments', checkCsrf, (req, res) => {
     },
     { requireKhusus }
   );
-  res.status(201).json({ ok: true, debt: existing, payment: paymentRecord, createdTx: repayTx });
+  if (createdVaultEntry) {
+    broadcastLiveEvent('vault:upserted', {
+      entry: createdVaultEntry,
+      kind: 'created',
+      actorId: user.id,
+      actorName: user.displayName,
+      updatedAt: financeStore.updatedAt,
+    });
+  }
+  res.status(201).json({ ok: true, debt: existing, payment: paymentRecord, createdTx: repayTx, vaultEntry: createdVaultEntry });
 });
 
 app.delete('/api/data/debts/:id/payments/:paymentId', checkCsrf, (req, res) => {
@@ -4641,13 +5659,6 @@ app.delete('/api/data/debts/:id/payments/:paymentId', checkCsrf, (req, res) => {
   const target = currentPayments.find((p) => String(p.id || '') === paymentId);
   if (!target) {
     res.status(404).json({ error: 'Riwayat pembayaran tidak ditemukan.' });
-    return;
-  }
-  const isManager = user.role === 'direktur' || user.role === 'admin';
-  const uid = user.googleUid || user.id;
-  const isOwner = target.createdBy === uid || existing.createdBy === uid;
-  if (!isManager && !isOwner) {
-    res.status(403).json({ error: 'Hanya penginput atau Direktur/Admin yang dapat membatalkan cicilan ini.' });
     return;
   }
 
@@ -4675,10 +5686,17 @@ app.delete('/api/data/debts/:id/payments/:paymentId', checkCsrf, (req, res) => {
   } else {
     delete existing.paidDate;
   }
-  existing.updatedBy = uid;
+  existing.updatedBy = user.googleUid || user.id;
   existing.updatedByName = user.displayName;
   existing.updatedTz = tzMeta.updatedTz;
   existing.updatedTzId = tzMeta.updatedTzId;
+  const deletedVaultIds: string[] = [];
+  for (const [vId, ve] of Object.entries(financeStore.vaultEntries)) {
+    if (ve.linkedDebtId === debtId && ve.linkedPaymentId === paymentId) {
+      delete financeStore.vaultEntries[vId];
+      deletedVaultIds.push(vId);
+    }
+  }
   existing.updatedAtMs = nowMs;
   financeStore.debts[debtId] = existing;
   saveFinanceStore();
@@ -4696,6 +5714,14 @@ app.delete('/api/data/debts/:id/payments/:paymentId', checkCsrf, (req, res) => {
       { requireKhusus }
     );
   }
+  for (const vId of deletedVaultIds) {
+    broadcastLiveEvent('vault:deleted', {
+      id: vId,
+      actorId: user.id,
+      actorName: user.displayName,
+      updatedAt: financeStore.updatedAt,
+    });
+  }
   broadcastLiveEvent(
     'debt:updated',
     {
@@ -4706,7 +5732,7 @@ app.delete('/api/data/debts/:id/payments/:paymentId', checkCsrf, (req, res) => {
     },
     { requireKhusus }
   );
-  res.json({ ok: true, debt: existing, deletedTxId });
+  res.json({ ok: true, debt: existing, deletedTxId, deletedVaultIds });
 });
 
 app.post('/api/data/debts/:id/status', checkCsrf, (req, res) => {
@@ -4794,6 +5820,41 @@ app.post('/api/data/debts/:id/status', checkCsrf, (req, res) => {
     existing.repayTxId = repayTxId;
     existing.paidDate = paidDate;
     createdTx = repayTx;
+    const debtVaultBucket = sanitizeVaultBucket(existing.vaultSourceBucket);
+    if (debtVaultBucket) {
+      const vaultEntryId = sanitizeSafeId(`vault_pay_${suffix}`, 'vault');
+      const vaultCat = defaultVaultCategory(debtVaultBucket, existing.vaultSourceCategory);
+      financeStore.vaultEntries[vaultEntryId] = {
+        id: vaultEntryId,
+        bucket: debtVaultBucket,
+        category: vaultCat,
+        direction: 'masuk',
+        amount: remaining,
+        date: paidDate,
+        year: y,
+        month: m,
+        description: `Pelunasan pinjaman dari ${scope === 'khusus' ? 'Keuangan Khusus' : 'Laporan Harian'}`,
+        notes: alreadyPaid > 0 ? 'Pelunasan sisa cicilan' : String(existing.notes || ''),
+        source: 'bayar_pinjaman',
+        linkedDebtId: debtId,
+        linkedPaymentId: `pay_${suffix}`,
+        createdBy: user.googleUid || user.id,
+        createdByName: user.displayName,
+        updatedBy: user.googleUid || user.id,
+        updatedByName: user.displayName,
+        updatedTz: tzMeta.updatedTz,
+        updatedTzId: tzMeta.updatedTzId,
+        createdAtMs: nowMs,
+        updatedAtMs: nowMs,
+      };
+      broadcastLiveEvent('vault:upserted', {
+        entry: financeStore.vaultEntries[vaultEntryId],
+        kind: 'created',
+        actorId: user.id,
+        actorName: user.displayName,
+        updatedAt: financeStore.updatedAt,
+      });
+    }
   } else if (nextStatus === 'belum_terbayar') {
     const toRemove = new Set<string>();
     if (typeof existing.repayTxId === 'string' && existing.repayTxId) {
@@ -4806,6 +5867,17 @@ app.post('/api/data/debts/:id/status', checkCsrf, (req, res) => {
       if (financeStore.transactions[oldId]) {
         delete financeStore.transactions[oldId];
         deletedTxIds.push(oldId);
+      }
+    }
+    for (const [vId, ve] of Object.entries(financeStore.vaultEntries)) {
+      if (ve.linkedDebtId === debtId && ve.source === 'bayar_pinjaman') {
+        delete financeStore.vaultEntries[vId];
+        broadcastLiveEvent('vault:deleted', {
+          id: vId,
+          actorId: user.id,
+          actorName: user.displayName,
+          updatedAt: financeStore.updatedAt,
+        });
       }
     }
     existing.payments = [];
@@ -4879,12 +5951,6 @@ app.delete('/api/data/debts/:id', checkCsrf, (req, res) => {
     res.status(403).json({ error: 'Anda tidak memiliki akses ke Utang Keuangan Khusus.' });
     return;
   }
-  const isManager = user.role === 'direktur' || user.role === 'admin';
-  const isOwner = existing.createdBy === (user.googleUid || user.id);
-  if (!isManager && !isOwner) {
-    res.status(403).json({ error: 'Hanya pembuat atau Direktur/Admin yang dapat menghapus utang ini.' });
-    return;
-  }
   const requireKhusus = scope === 'khusus';
   const txIdsToDelete = new Set<string>();
   for (const key of ['borrowTxId', 'repayTxId'] as const) {
@@ -4928,6 +5994,17 @@ app.delete('/api/data/debts/:id', checkCsrf, (req, res) => {
     deletedTz: tzMeta.updatedTz,
     deletedTzId: tzMeta.updatedTzId,
   };
+  for (const [vId, ve] of Object.entries(financeStore.vaultEntries)) {
+    if (ve.linkedDebtId === debtId) {
+      delete financeStore.vaultEntries[vId];
+      broadcastLiveEvent('vault:deleted', {
+        id: vId,
+        actorId: user.id,
+        actorName: user.displayName,
+        updatedAt: financeStore.updatedAt,
+      });
+    }
+  }
   delete financeStore.debts[debtId];
   saveFinanceStore();
 
@@ -5128,12 +6205,13 @@ app.post('/api/data/trash/:id/restore', checkCsrf, (req, res) => {
 app.delete('/api/data/trash/:id', checkCsrf, (req, res) => {
   const user = requireApprovedSession(req, res);
   if (!user) return;
-  if (user.role !== 'direktur' && user.role !== 'admin') {
-    res.status(403).json({ error: 'Hanya Direktur atau Admin yang dapat menghapus permanen riwayat hapus.' });
-    return;
-  }
   const trashId = req.params.id;
-  if (financeStore.trashItems[trashId]) {
+  const item = financeStore.trashItems[trashId];
+  if (item) {
+    if (item.sourceMenu === 'khusus' && !canUserAccessRoute(user, 'khusus')) {
+      res.status(403).json({ error: 'Anda tidak memiliki akses ke Riwayat Hapus Keuangan Khusus.' });
+      return;
+    }
     delete financeStore.trashItems[trashId];
     saveFinanceStore();
     broadcastLiveEvent('trash:updated', {
@@ -5149,13 +6227,10 @@ app.delete('/api/data/trash/:id', checkCsrf, (req, res) => {
 app.post('/api/data/trash/empty', checkCsrf, (req, res) => {
   const user = requireApprovedSession(req, res);
   if (!user) return;
-  if (user.role !== 'direktur' && user.role !== 'admin') {
-    res.status(403).json({ error: 'Hanya Direktur atau Admin yang dapat mengosongkan tempat sampah.' });
-    return;
-  }
+  const canKhusus = canUserAccessRoute(user, 'khusus');
   let removed = 0;
   for (const [id, item] of Object.entries(financeStore.trashItems)) {
-    if (!item.restoredAtMs) {
+    if (!item.restoredAtMs && (canKhusus || item.sourceMenu !== 'khusus')) {
       delete financeStore.trashItems[id];
       removed += 1;
     }

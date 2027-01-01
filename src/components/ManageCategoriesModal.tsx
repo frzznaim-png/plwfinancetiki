@@ -41,7 +41,7 @@ export function ManageCategoriesModal({
               <Tag className="w-4 h-4" />
             </div>
             <div className="min-w-0">
-              <h3 className="text-sm font-bold text-slate-900 truncate">{title}</h3>
+              <h3 className="text-sm font-bold text-slate-900 leading-snug break-words">{title}</h3>
               <p className="text-[11px] text-slate-500">
                 Hapus kategori tambahan dari daftar dropdown
               </p>
@@ -79,7 +79,7 @@ export function ManageCategoriesModal({
                     className="flex items-center justify-between gap-3 px-3 py-2.5 bg-white hover:bg-slate-50/80 transition-colors"
                   >
                     <div className="min-w-0 flex-1">
-                      <div className="text-xs font-semibold text-slate-900 truncate">
+                      <div className="text-xs font-semibold text-slate-900 leading-snug break-words">
                         {cat}
                       </div>
                       {count > 0 && (

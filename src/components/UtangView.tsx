@@ -26,6 +26,7 @@ import {
   DEFAULT_BRANCH,
   MONTH_NAMES_ID,
   PAYMENT_METHODS,
+  formatVaultSourceLabel,
   getDebtPaidAmount,
   getDebtPayments,
   getDebtRemainingAmount,
@@ -632,7 +633,7 @@ export function UtangView({
               const progressPct =
                 debt.amount > 0 ? Math.min(100, Math.round((paidAmount / debt.amount) * 100)) : 0;
               const isBusy = busyId === debt.id;
-              const canDelete = isManager || (!!currentUserId && debt.createdBy === currentUserId);
+              const canDelete = true;
               const isPayOpen = payDebtId === debt.id;
               const isSettleOpen = settleDebtId === debt.id;
               const isHistoryOpen = historyDebtId === debt.id;
@@ -685,6 +686,11 @@ export function UtangView({
                     </td>
                     <td className="px-3 py-2.5 border-r border-slate-100 align-top">
                       <p className="font-semibold text-slate-900">{debt.lenderName}</p>
+                      {debt.vaultSourceBucket && (
+                        <span className="mt-0.5 inline-flex items-center rounded-md border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">
+                          Dari Brankas: {formatVaultSourceLabel(debt.vaultSourceBucket, debt.vaultSourceCategory)}
+                        </span>
+                      )}
                       {debt.notes && (
                         <p className="text-[11px] text-slate-500 mt-0.5">{debt.notes}</p>
                       )}
@@ -1182,11 +1188,7 @@ export function UtangView({
                               </thead>
                               <tbody className="divide-y divide-slate-100">
                                 {payments.map((p, pIdx) => {
-                                  const canUndo =
-                                    isManager ||
-                                    (!!currentUserId &&
-                                      (debt.createdBy === currentUserId ||
-                                        p.createdBy === currentUserId));
+                                  const canUndo = true;
                                   const key = `${debt.id}:${p.id}`;
                                   return (
                                     <tr key={p.id} className="hover:bg-slate-50">

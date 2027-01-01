@@ -151,13 +151,13 @@ export function getMascotSrcForTheme(
       pers: 25,          // Editorial berpikir
       tritura: 25,
       pahlawan: 18,      // Rompi merah gagah
-      hariibu: 16,       // Biru formal santun
-      valentine: 16,
-      keluarga: 16,
-      lansia: 16,
+      hariibu: 7,        // Pose hangat ramah memegang hati/senyum
+      valentine: 6,      // Ekspresi hangat bersahabat
+      keluarga: 12,      // Membawa paket bersama
+      lansia: 16,        // Biru formal santun
       jumatagung: 16,
       kenaikan: 16,
-      waisak: 16,
+      waisak: 32,        // Bernuansa teduh adat
       newyear: 38,       // Mobil balap + bendera finish Tahun Baru
     };
 
@@ -203,6 +203,9 @@ export function getMascotSrcForTheme(
 
     case 'daily':
       return MASCOT_FILE(19); // Riding TIKI scooter!
+
+    case 'brankas':
+      return MASCOT_FILE(16); // Blue formal trustworthy pose
 
     case 'utang':
       return MASCOT_FILE(4); // Holding two balanced boxes!

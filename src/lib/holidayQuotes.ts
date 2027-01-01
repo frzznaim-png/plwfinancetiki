@@ -478,6 +478,26 @@ export function buildRouteQuotePool(
       ];
       break;
 
+    case 'brankas':
+      generated = [
+        opening,
+        `Di momen ${ev}, jaga keamanan dan ketertiban arus tunai brankas cabang utama.`,
+        `Setiap rupiah masuk dan keluar brankas tercatat jelas sebagai wujud ${f.spirit}.`,
+        `Pisahkan tunai penjualan, uang sedekah, dan uang lainnya dengan rapi di brankas.`,
+        `Pencatatan brankas yang jujur membantu seluruh tim ${f.verb} tanpa selisih kas.`,
+        `Uang sedekah dari laporan harian otomatis terhubung rapi ke saldo brankas.`,
+        `Bila butuh dana talangan sementara, pinjaman dari brankas tercatat otomatis ke menu Utang.`,
+        `Jadikan ${f.accent} sebagai pengingat menjaga amanah atas uang fisik cabang.`,
+        `Pengelolaan brankas yang terbuka memperkuat kepercayaan seluruh tim di momen ${ev}.`,
+        `Catat setiap setoran tunai harian agar posisi brankas selalu akurat setiap saat.`,
+        `Saat pinjaman brankas dilunasi, saldo brankas otomatis kembali utuh tanpa dobel catat.`,
+        `Kelola kategori uang lainnya sesuai kebutuhan kantor secara tertib dan terukur.`,
+        `Ketelitian menjaga kas fisik brankas adalah cerminan profesionalisme cabang kita.`,
+        `Pastikan setiap mutasi masuk dan keluar brankas disertai uraian yang jelas.`,
+        `Semoga pengelolaan amanah ini membawa keberkahan di momen ${ev} — ${f.wish}.`,
+      ];
+      break;
+
     case 'utang':
       generated = [
         opening,

@@ -37,6 +37,10 @@ import {
 } from '../types/finance';
 import type { TransactionInputPayload } from '../lib/firestoreService';
 import type { CreateDebtPayload } from '../lib/serverSync';
+import {
+  parseVaultPocketValue,
+  type VaultPocketOption,
+} from '../lib/vaultMetrics';
 import { downloadSummaryReportAsJpg } from '../lib/summaryReportJpg';
 import { computeFinancialTotals } from '../lib/tikikuBreakdown';
 import {
@@ -60,6 +64,7 @@ interface KeuanganKhususViewProps {
   onDeleteCustomCategory?: (name: string) => Promise<void>;
   debts?: DebtRecord[];
   onCreateDebt?: (payload: CreateDebtPayload) => Promise<void>;
+  vaultPockets?: VaultPocketOption[];
   onOpenUtang?: (focus?: { scope?: 'daily' | 'khusus'; debtId?: string }) => void;
   canManage: boolean;
   defaultBranch: string;
@@ -104,6 +109,7 @@ export function KeuanganKhususView({
   onDeleteCustomCategory,
   debts = [],
   onCreateDebt,
+  vaultPockets = [],
   onOpenUtang,
   canManage,
   defaultBranch,
@@ -123,11 +129,17 @@ export function KeuanganKhususView({
   const [debtFormOpen, setDebtFormOpen] = useState(false);
   const [debtName, setDebtName] = useState('');
   const [debtAmountRaw, setDebtAmountRaw] = useState('');
-  const [debtDate, setDebtDate] = useState(todayISO);
-  const [debtMethod, setDebtMethod] = useState<PaymentMethod>('Transfer Bank');
+  const [debtDate, setDebtDate] = useState(selectedDate <= todayISO ? selectedDate : todayISO);
+  const [debtMethod, setDebtMethod] = useState<string>('');
   const [debtNotes, setDebtNotes] = useState('');
+  const [debtSource, setDebtSource] = useState<'external' | 'brankas'>('external');
+  const [debtVaultPocket, setDebtVaultPocket] = useState<string>('sedekah');
   const [savingDebt, setSavingDebt] = useState(false);
   const [debtFeedback, setDebtFeedback] = useState<string | null>(null);
+
+  useEffect(() => {
+    setDebtDate(selectedDate <= todayISO ? selectedDate : todayISO);
+  }, [selectedDate, todayISO]);
 
   const [drafts, setDrafts] = useState<
     Record<string, { desc: string; pemasukan: string; pengeluaran: string; notes: string }>
@@ -135,8 +147,8 @@ export function KeuanganKhususView({
 
   // Blank inline new row state (nothing pinned, starts completely empty)
   const [newDesc, setNewDesc] = useState('');
-  const [newCategory, setNewCategory] = useState<string>(MONTHLY_DIRECTOR_CATEGORIES[0]);
-  const [newMethod, setNewMethod] = useState<PaymentMethod>('Transfer Bank');
+  const [newCategory, setNewCategory] = useState<string>('');
+  const [newMethod, setNewMethod] = useState<string>('');
   const [newPemasukan, setNewPemasukan] = useState('');
   const [newPengeluaran, setNewPengeluaran] = useState('');
   const [newNotes, setNewNotes] = useState('');
@@ -237,10 +249,18 @@ export function KeuanganKhususView({
     if (!onCreateDebt) return;
     setRowError(null);
     setDebtFeedback(null);
-    const cleanName = debtName.trim();
+    const isBrankas = debtSource === 'brankas';
+    const pickedPocket = isBrankas ? parseVaultPocketValue(debtVaultPocket) : null;
+    const effectiveName = isBrankas && pickedPocket
+      ? `Brankas — ${pickedPocket.label}`
+      : debtName.trim();
     const numeric = parseDigits(debtAmountRaw);
-    if (cleanName.length < 2) {
+    if (!isBrankas && effectiveName.length < 2) {
       setRowError('Nama pemberi pinjaman minimal 2 karakter.');
+      return;
+    }
+    if (!isBrankas && !debtMethod) {
+      setRowError('Pilih metode pembayaran terlebih dahulu.');
       return;
     }
     if (numeric <= 0) {
@@ -255,17 +275,33 @@ export function KeuanganKhususView({
     try {
       await onCreateDebt({
         scope: 'khusus',
-        lenderName: cleanName,
+        lenderName: effectiveName,
         amount: numeric,
         borrowDate: debtDate,
-        paymentMethod: debtMethod,
+        paymentMethod: isBrankas ? 'Tunai / Kas' : debtMethod,
         notes: debtNotes.trim(),
+        ...(pickedPocket
+          ? {
+              vaultSourceBucket: pickedPocket.bucket,
+              vaultSourceCategory: pickedPocket.category,
+            }
+          : {}),
       });
       setDebtName('');
       setDebtAmountRaw('');
       setDebtNotes('');
-      setDebtDate(todayISO);
-      setDebtFeedback(`Pinjaman dari ${cleanName} (${formatRupiah(numeric)}) tercatat & saldo ${debtMethod} bertambah.`);
+      setDebtMethod('');
+      setDebtSource('external');
+      const savedDate = debtDate;
+      setDebtDate(savedDate);
+      if (savedDate !== selectedDate) {
+        onChangeDate(savedDate);
+      }
+      setDebtFeedback(
+        isBrankas && pickedPocket
+          ? `Pinjaman dari Brankas (${pickedPocket.label}) sebesar ${formatRupiah(numeric)} masuk tanggal ${formatDateID(savedDate)} & saldo brankas berkurang.`
+          : `Pinjaman dari ${effectiveName} (${formatRupiah(numeric)}) masuk tanggal ${formatDateID(savedDate)} & saldo ${debtMethod} bertambah.`
+      );
     } catch (err) {
       setRowError(err instanceof Error ? err.message : 'Gagal menyimpan pinjaman.');
     } finally {
@@ -481,8 +517,12 @@ export function KeuanganKhususView({
       });
       clearDraft(tx.id);
       flashSaved(tx.id);
-    } catch {
-      setRowError('Gagal memperbarui data. Pastikan akun Google Admin/Direktur terhubung.');
+    } catch (err) {
+      setRowError(
+        err instanceof Error && err.message
+          ? err.message
+          : 'Gagal memperbarui data. Pastikan akun Google Admin/Direktur terhubung.'
+      );
     } finally {
       setBusyKey(null);
     }
@@ -496,6 +536,14 @@ export function KeuanganKhususView({
 
     if (descVal.length < 2) {
       setRowError('Isi nama / uraian terlebih dahulu (minimal 2 karakter).');
+      return;
+    }
+    if (!newCategory) {
+      setRowError('Pilih kategori terlebih dahulu.');
+      return;
+    }
+    if (!newMethod) {
+      setRowError('Pilih metode pembayaran terlebih dahulu.');
       return;
     }
     if (pemVal === 0 && pengVal === 0) {
@@ -519,18 +567,24 @@ export function KeuanganKhususView({
           description: descVal,
           amount: nextAmount,
           branch: defaultBranch || DEFAULT_BRANCH,
-          paymentMethod: newMethod,
+          paymentMethod: newMethod as PaymentMethod,
           status: 'terverifikasi',
           notes: newNotes.trim(),
         },
         buildKhususId(selectedDate)
       );
       setNewDesc('');
+      setNewCategory('');
+      setNewMethod('');
       setNewPemasukan('');
       setNewPengeluaran('');
       setNewNotes('');
-    } catch {
-      setRowError('Gagal menyimpan baris baru. Pastikan akun Google Admin/Direktur terhubung.');
+    } catch (err) {
+      setRowError(
+        err instanceof Error && err.message
+          ? err.message
+          : 'Gagal menyimpan baris baru. Pastikan akun Google Admin/Direktur terhubung.'
+      );
     } finally {
       setAddingNew(false);
     }
@@ -768,33 +822,22 @@ export function KeuanganKhususView({
         </div>
       </div>
 
-      {/* Daily Input KPI Cards + Persistent Saldo Utang Khusus */}
+      {/* Clean Daily Input KPI Cards (Pemasukan Usaha & Pinjaman strictly separated) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
         <KpiCard
           tone="blue"
-          label={`Pemasukan Usaha Khusus (${formatDateID(selectedDate)})`}
+          label={`Pemasukan Usaha Khusus`}
           value={formatRupiah(dayTotals.pemasukan)}
-          sub={
-            dayTotals.pinjamanMasuk > 0
-              ? `+ Pinj. ${formatRupiah(dayTotals.pinjamanMasuk)} · Total ${formatRupiah(dayTotals.totalKasMasuk)}`
-              : 'Transaksi khusus hari ini'
-          }
         />
         <KpiCard
           tone="red"
-          label={`Pengeluaran Khusus (${formatDateID(selectedDate)})`}
+          label={`Total Pengeluaran Khusus`}
           value={formatRupiah(dayTotals.pengeluaran)}
-          sub={
-            dayTotals.pembayaranUtang > 0
-              ? `Bayar utang: ${formatRupiah(dayTotals.pembayaranUtang)}`
-              : 'Tidak tampil di akun karyawan'
-          }
         />
         <KpiCard
           tone={dayTotals.saldo >= 0 ? 'emerald' : 'red'}
           label="Selisih Bersih Tanggal Ini"
           value={formatRupiah(dayTotals.saldo)}
-          sub="Terhubung ke rekap utama"
         />
         <KpiCard
           tone={unpaidKhususDebt.total > 0 ? 'rose' : 'slate'}
@@ -803,10 +846,8 @@ export function KeuanganKhususView({
           onClick={() => onOpenUtang?.({ scope: 'khusus' })}
           sub={
             unpaidKhususDebt.count > 0
-              ? `${unpaidKhususDebt.count} belum lunas${
-                  unpaidKhususDebt.partialCount > 0 ? ` (${unpaidKhususDebt.partialCount} dicicil)` : ''
-                } · Klik kelola`
-              : 'Tidak ada utang aktif'
+              ? `${unpaidKhususDebt.count} belum lunas`
+              : undefined
           }
         />
       </div>
@@ -834,24 +875,88 @@ export function KeuanganKhususView({
           </button>
           {debtFormOpen && (
             <form onSubmit={handleSubmitDebt} className="px-4 pb-4 pt-2 border-t border-indigo-100 space-y-2.5 bg-indigo-50/25">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[11px] font-semibold text-slate-600">Sumber Pinjaman:</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDebtSource('external');
+                    setDebtMethod('');
+                  }}
+                  className={`px-3 py-1 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
+                    debtSource === 'external'
+                      ? 'bg-[#002B7F] text-white border-[#002B7F]'
+                      : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'
+                  }`}
+                >
+                  Pihak Luar
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDebtSource('brankas');
+                    setDebtMethod('Tunai / Kas');
+                  }}
+                  className={`px-3 py-1 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
+                    debtSource === 'brankas'
+                      ? 'bg-emerald-700 text-white border-emerald-700'
+                      : 'bg-white text-slate-600 border-slate-300 hover:bg-emerald-50'
+                  }`}
+                >
+                  Dari Brankas Kantor
+                </button>
+              </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
-                <input
-                  type="text"
-                  value={debtName}
-                  onChange={(e) => setDebtName(e.target.value)}
-                  placeholder="Nama pemberi pinjaman..."
-                  className="lg:col-span-2 px-3 py-2 text-xs rounded-lg border border-slate-300 bg-white focus:border-[#0040C0] focus:outline-none"
-                />
+                {debtSource === 'brankas' ? (
+                  <select
+                    value={debtVaultPocket}
+                    onChange={(e) => setDebtVaultPocket(e.target.value)}
+                    className="lg:col-span-2 px-3 py-2 text-xs font-semibold rounded-lg border border-emerald-300 bg-white focus:border-emerald-600 focus:outline-none cursor-pointer"
+                  >
+                    {(vaultPockets.length > 0
+                      ? vaultPockets
+                      : [
+                          { value: 'sedekah', bucket: 'sedekah', category: 'Uang Sedekah', label: 'Uang Sedekah', balance: 0 },
+                          { value: 'tunai_penjualan', bucket: 'tunai_penjualan', category: 'Uang Setoran', label: 'Uang Setoran', balance: 0 },
+                        ]
+                    ).map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label} (Saldo: {formatRupiah(opt.balance)})
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    type="text"
+                    value={debtName}
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      setDebtName(next);
+                      if (!next.trim()) setDebtMethod('');
+                    }}
+                    placeholder="Nama pemberi pinjaman..."
+                    className="lg:col-span-2 px-3 py-2 text-xs rounded-lg border border-slate-300 bg-white focus:border-[#0040C0] focus:outline-none"
+                  />
+                )}
                 <input
                   type="text"
                   inputMode="numeric"
+                  disabled={debtSource !== 'brankas' && (!debtName.trim() || !debtMethod)}
+                  title={
+                    debtSource !== 'brankas' && !debtName.trim()
+                      ? 'Isi nama pemberi pinjaman terlebih dahulu'
+                      : debtSource !== 'brankas' && !debtMethod
+                        ? 'Pilih metode pembayaran terlebih dahulu'
+                        : undefined
+                  }
                   value={debtAmountRaw}
                   onChange={(e) => {
                     const digits = e.target.value.replace(/[^\d]/g, '');
                     setDebtAmountRaw(digits ? Number(digits).toLocaleString('id-ID') : '');
+                    if (!digits) setDebtNotes('');
                   }}
                   placeholder="Nominal (Rp)"
-                  className="px-3 py-2 text-xs font-mono font-semibold rounded-lg border border-slate-300 bg-white focus:border-[#0040C0] focus:outline-none"
+                  className="px-3 py-2 text-xs font-mono font-semibold rounded-lg border border-slate-300 bg-white focus:border-[#0040C0] focus:outline-none disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
                 />
                 <input
                   type="date"
@@ -863,10 +968,28 @@ export function KeuanganKhususView({
                   className="px-3 py-2 text-xs rounded-lg border border-slate-300 bg-white focus:border-[#0040C0] focus:outline-none"
                 />
                 <select
-                  value={debtMethod}
-                  onChange={(e) => setDebtMethod(e.target.value as PaymentMethod)}
-                  className="px-3 py-2 text-xs font-semibold rounded-lg border border-slate-300 bg-white focus:border-[#0040C0] focus:outline-none cursor-pointer"
+                  value={debtSource === 'brankas' ? 'Tunai / Kas' : debtMethod}
+                  disabled={debtSource === 'brankas' || !debtName.trim()}
+                  title={
+                    debtSource !== 'brankas' && !debtName.trim()
+                      ? 'Isi nama pemberi pinjaman terlebih dahulu'
+                      : undefined
+                  }
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setDebtMethod(next);
+                    if (!next) {
+                      setDebtAmountRaw('');
+                      setDebtNotes('');
+                    }
+                  }}
+                  className={`px-3 py-2 text-xs font-semibold rounded-lg border border-slate-300 focus:border-[#0040C0] focus:outline-none disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed ${
+                    debtSource !== 'brankas' && !debtMethod
+                      ? 'bg-white text-slate-400 cursor-pointer'
+                      : 'bg-white text-slate-800 cursor-pointer'
+                  }`}
                 >
+                  {debtSource !== 'brankas' && <option value="">Pilih metode</option>}
                   {PAYMENT_OPTIONS.map((m) => (
                     <option key={m} value={m}>
                       {m}
@@ -878,9 +1001,18 @@ export function KeuanganKhususView({
                 <input
                   type="text"
                   value={debtNotes}
+                  disabled={
+                    parseDigits(debtAmountRaw) <= 0 ||
+                    (debtSource !== 'brankas' && (!debtName.trim() || !debtMethod))
+                  }
+                  title={
+                    parseDigits(debtAmountRaw) <= 0
+                      ? 'Isi nominal pinjaman terlebih dahulu'
+                      : undefined
+                  }
                   onChange={(e) => setDebtNotes(e.target.value)}
-                  placeholder="Dipakai buat bayar apa? (contoh: talangan sewa / gaji / operasional)"
-                  className="flex-1 px-3 py-2 text-xs rounded-lg border border-slate-300 bg-white focus:border-[#0040C0] focus:outline-none"
+                  placeholder="Dipakai buat bayar apa? (opsional)"
+                  className="flex-1 px-3 py-2 text-xs rounded-lg border border-slate-300 bg-white focus:border-[#0040C0] focus:outline-none disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
                 />
                 <button
                   type="submit"
@@ -930,29 +1062,29 @@ export function KeuanganKhususView({
         )}
 
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[900px] text-xs border-collapse">
+          <table className="w-full min-w-[1060px] text-xs border-collapse">
             <thead>
               <tr className="bg-[#002B7F] text-white font-semibold">
                 <th className="text-center px-2 py-2.5 w-[44px] border-r border-white/15">No</th>
-                <th className="text-left px-3 py-2.5 w-[230px] border-r border-white/15">
+                <th className="text-left px-3 py-2.5 w-[240px] border-r border-white/15">
                   Nama / Uraian
                 </th>
                 <th className="text-left px-2.5 py-2.5 w-[160px] border-r border-white/15">
                   Kategori
                 </th>
-                <th className="text-left px-2.5 py-2.5 w-[130px] border-r border-white/15">
+                <th className="text-left px-2.5 py-2.5 w-[140px] border-r border-white/15">
                   Metode
                 </th>
-                <th className="text-right px-2.5 py-2.5 w-[135px] border-r border-white/15">
+                <th className="text-right px-2.5 py-2.5 w-[145px] border-r border-white/15">
                   Pemasukan
                 </th>
-                <th className="text-right px-2.5 py-2.5 w-[135px] border-r border-white/15">
+                <th className="text-right px-2.5 py-2.5 w-[145px] border-r border-white/15">
                   Pengeluaran
                 </th>
-                <th className="text-left px-2.5 py-2.5 border-r border-white/15">
+                <th className="text-left px-2.5 py-2.5 min-w-[190px] border-r border-white/15">
                   Keterangan
                 </th>
-                <th className="text-center px-2 py-2.5 w-[76px] no-print">Aksi</th>
+                <th className="text-center px-2 py-2.5 w-[72px] no-print">Aksi</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200">
@@ -980,14 +1112,15 @@ export function KeuanganKhususView({
                         }}
                         className="w-full px-2 py-1 font-semibold text-slate-900 rounded border border-transparent hover:border-slate-300 focus:border-[#0040C0] focus:bg-white focus:outline-none bg-transparent"
                       />
-                      <div className="flex items-center gap-1.5 text-[10px] text-slate-400 px-2 min-w-0">
-                        <span className="shrink-0">
+                      <div className="flex items-center gap-1.5 text-[10px] text-slate-400 px-2 mt-0.5 min-w-0">
+                        <span className="shrink-0 whitespace-nowrap">
                           {formatDateTimeWithTzID(tx.updatedAt || tx.createdAt, tx.updatedTzId, tx.updatedTz)} ·
                         </span>
                         <UserAvatarChip
                           uid={tx.updatedBy || tx.createdBy}
                           name={tx.updatedByName || tx.createdByName}
                           size="xs"
+                          className="min-w-0"
                           nameClassName="text-slate-500 font-medium"
                         />
                       </div>
@@ -1087,60 +1220,82 @@ export function KeuanganKhususView({
                         ))}
                       </select>
                     </td>
-                    <td className="px-2 py-1.5 border-r border-slate-100">
-                      <input
-                        type="text"
-                        inputMode="numeric"
-                        disabled={!canManage || busy}
-                        value={draft.pemasukan}
-                        placeholder="0"
-                        onChange={(e) => {
-                          const v = e.target.value.replace(/[^\d]/g, '');
-                          patchDraft(tx, {
-                            pemasukan: v,
-                            pengeluaran: v ? '' : draft.pengeluaran,
-                          });
-                        }}
-                        onBlur={() => void handleSaveRow(tx)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') {
-                            e.preventDefault();
-                            (e.target as HTMLInputElement).blur();
-                          }
-                        }}
-                        className="w-full text-right font-mono tabular-nums font-semibold text-[#0040C0] px-2 py-1 rounded border border-transparent hover:border-slate-300 focus:border-[#0040C0] focus:bg-white focus:outline-none bg-transparent placeholder:text-slate-300"
-                      />
+                    <td className="p-0 border-r border-slate-100 bg-white">
+                      <div className="flex items-center px-2 bg-transparent focus-within:bg-blue-50/70 focus-within:ring-1 focus-within:ring-inset focus-within:ring-[#0040C0]">
+                        {parseDigits(draft.pemasukan) > 0 && (
+                          <span className="font-mono text-[11px] font-semibold text-[#0040C0] shrink-0 select-none">
+                            Rp
+                          </span>
+                        )}
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          disabled={!canManage || busy || !draft.desc.trim() || !tx.category || !tx.paymentMethod}
+                          value={parseDigits(draft.pemasukan) > 0 ? parseDigits(draft.pemasukan).toLocaleString('id-ID') : ''}
+                          placeholder="—"
+                          onChange={(e) => {
+                            const v = e.target.value.replace(/[^\d]/g, '');
+                            patchDraft(tx, {
+                              pemasukan: v,
+                              pengeluaran: v ? '' : draft.pengeluaran,
+                            });
+                          }}
+                          onBlur={() => void handleSaveRow(tx)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              (e.target as HTMLInputElement).blur();
+                            }
+                          }}
+                          className="w-full min-w-0 py-2.5 pl-1 bg-transparent text-right font-mono text-[11px] tabular-nums font-semibold text-[#0040C0] placeholder:text-slate-300 focus:outline-none disabled:text-[#0040C0]/80 disabled:cursor-not-allowed"
+                        />
+                      </div>
+                    </td>
+                    <td className="p-0 border-r border-slate-100 bg-white">
+                      <div className="flex items-center px-2 bg-transparent focus-within:bg-red-50/50 focus-within:ring-1 focus-within:ring-inset focus-within:ring-[#DC2626]">
+                        {parseDigits(draft.pengeluaran) > 0 && (
+                          <span className="font-mono text-[11px] font-semibold text-[#DC2626] shrink-0 select-none">
+                            Rp
+                          </span>
+                        )}
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          disabled={!canManage || busy || !draft.desc.trim() || !tx.category || !tx.paymentMethod}
+                          value={parseDigits(draft.pengeluaran) > 0 ? parseDigits(draft.pengeluaran).toLocaleString('id-ID') : ''}
+                          placeholder="—"
+                          onChange={(e) => {
+                            const v = e.target.value.replace(/[^\d]/g, '');
+                            patchDraft(tx, {
+                              pengeluaran: v,
+                              pemasukan: v ? '' : draft.pemasukan,
+                            });
+                          }}
+                          onBlur={() => void handleSaveRow(tx)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              (e.target as HTMLInputElement).blur();
+                            }
+                          }}
+                          className="w-full min-w-0 py-2.5 pl-1 bg-transparent text-right font-mono text-[11px] tabular-nums font-semibold text-[#DC2626] placeholder:text-slate-300 focus:outline-none disabled:text-[#DC2626]/80 disabled:cursor-not-allowed"
+                        />
+                      </div>
                     </td>
                     <td className="px-2 py-1.5 border-r border-slate-100">
                       <input
                         type="text"
-                        inputMode="numeric"
-                        disabled={!canManage || busy}
-                        value={draft.pengeluaran}
-                        placeholder="0"
-                        onChange={(e) => {
-                          const v = e.target.value.replace(/[^\d]/g, '');
-                          patchDraft(tx, {
-                            pengeluaran: v,
-                            pemasukan: v ? '' : draft.pemasukan,
-                          });
-                        }}
-                        onBlur={() => void handleSaveRow(tx)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') {
-                            e.preventDefault();
-                            (e.target as HTMLInputElement).blur();
-                          }
-                        }}
-                        className="w-full text-right font-mono tabular-nums font-semibold text-[#DC2626] px-2 py-1 rounded border border-transparent hover:border-slate-300 focus:border-[#0040C0] focus:bg-white focus:outline-none bg-transparent placeholder:text-slate-300"
-                      />
-                    </td>
-                    <td className="px-2 py-1.5 border-r border-slate-100">
-                      <input
-                        type="text"
-                        disabled={!canManage || busy}
+                        disabled={
+                          !canManage ||
+                          busy ||
+                          !draft.desc.trim() ||
+                          !tx.category ||
+                          !tx.paymentMethod ||
+                          (parseDigits(draft.pemasukan) <= 0 &&
+                            parseDigits(draft.pengeluaran) <= 0)
+                        }
                         value={draft.notes}
-                        placeholder="Tulis keterangan..."
+                        placeholder="Catatan"
                         onChange={(e) => patchDraft(tx, { notes: e.target.value })}
                         onBlur={() => void handleSaveRow(tx)}
                         onKeyDown={(e) => {
@@ -1149,7 +1304,7 @@ export function KeuanganKhususView({
                             (e.target as HTMLInputElement).blur();
                           }
                         }}
-                        className="w-full px-2 py-1 text-slate-700 rounded border border-transparent hover:border-slate-300 focus:border-[#0040C0] focus:bg-white focus:outline-none bg-transparent placeholder:text-slate-300"
+                        className="w-full px-2 py-1 text-slate-700 rounded border border-transparent hover:border-slate-300 focus:border-[#0040C0] focus:bg-white focus:outline-none bg-transparent placeholder:text-slate-300 disabled:text-slate-400 disabled:cursor-not-allowed"
                       />
                     </td>
                     <td className="text-center px-2 py-1.5 no-print">
@@ -1209,9 +1364,23 @@ export function KeuanganKhususView({
                     <input
                       type="text"
                       value={newDesc}
-                      onChange={(e) => setNewDesc(e.target.value)}
+                      onChange={(e) => {
+                        const next = e.target.value;
+                        setNewDesc(next);
+                        if (!next.trim()) {
+                          setNewCategory('');
+                          setNewMethod('');
+                          setNewPemasukan('');
+                          setNewPengeluaran('');
+                          setNewNotes('');
+                          if (addingCatFor === 'new') {
+                            setAddingCatFor(null);
+                            setCustomCatDraft('');
+                          }
+                        }
+                      }}
                       onKeyDown={handleNewKeyDown}
-                      placeholder="Tulis nama pemasukan / pengeluaran..."
+                      placeholder="Nama pemasukan / pengeluaran"
                       className="w-full px-2 py-1.5 text-xs rounded border border-slate-300 bg-white focus:border-[#0040C0] focus:outline-none"
                     />
                   </td>
@@ -1232,7 +1401,7 @@ export function KeuanganKhususView({
                               setCustomCatDraft('');
                             }
                           }}
-                          placeholder="Kategori baru..."
+                          placeholder="Kategori baru"
                           className="w-full min-w-[90px] px-1.5 py-1.5 text-[11px] rounded border border-[#0040C0] bg-white focus:outline-none"
                         />
                         <button
@@ -1258,6 +1427,8 @@ export function KeuanganKhususView({
                     ) : (
                       <select
                         value={newCategory}
+                        disabled={addingNew || !newDesc.trim()}
+                        title={!newDesc.trim() ? 'Isi nama pemasukan / pengeluaran terlebih dahulu' : undefined}
                         onChange={(e) => {
                           if (e.target.value === CUSTOM_CAT_SENTINEL) {
                             setAddingCatFor('new');
@@ -1266,19 +1437,33 @@ export function KeuanganKhususView({
                           } else if (e.target.value === MANAGE_CAT_SENTINEL) {
                             setShowManageCats(true);
                           } else {
-                            setNewCategory(e.target.value);
+                            const nextCat = e.target.value;
+                            setNewCategory(nextCat);
+                            if (!nextCat) {
+                              setNewMethod('');
+                              setNewPemasukan('');
+                              setNewPengeluaran('');
+                              setNewNotes('');
+                            }
                           }
                         }}
-                        className="w-full px-1.5 py-1.5 text-[11px] rounded border border-slate-300 bg-white focus:border-[#0040C0] focus:outline-none cursor-pointer"
+                        className={`w-full px-1.5 py-1.5 text-[11px] rounded border border-slate-300 focus:border-[#0040C0] focus:outline-none ${
+                          !newDesc.trim()
+                            ? 'bg-slate-100 text-slate-400 cursor-not-allowed'
+                            : !newCategory
+                              ? 'bg-white text-slate-400 cursor-pointer'
+                              : 'bg-white text-slate-800 cursor-pointer'
+                        }`}
                       >
+                        <option value="">Pilih kategori</option>
                         {categoryOptions.map((cat) => (
                           <option key={cat} value={cat}>
                             {cat}
                           </option>
                         ))}
-                        <option value={CUSTOM_CAT_SENTINEL}>+ Tambah Kategori Baru...</option>
+                        <option value={CUSTOM_CAT_SENTINEL}>+ Tambah Kategori Baru</option>
                         {onDeleteCustomCategory && customCategories.length > 0 && (
-                          <option value={MANAGE_CAT_SENTINEL}>Hapus Kategori Tambahan...</option>
+                          <option value={MANAGE_CAT_SENTINEL}>Hapus Kategori Tambahan</option>
                         )}
                       </select>
                     )}
@@ -1286,9 +1471,32 @@ export function KeuanganKhususView({
                   <td className="px-2 py-1.5 border-r border-slate-100">
                     <select
                       value={newMethod}
-                      onChange={(e) => setNewMethod(e.target.value as PaymentMethod)}
-                      className="w-full px-1.5 py-1.5 text-[11px] rounded border border-slate-300 bg-white focus:border-[#0040C0] focus:outline-none cursor-pointer"
+                      disabled={addingNew || !newDesc.trim() || !newCategory}
+                      title={
+                        !newDesc.trim()
+                          ? 'Isi nama pemasukan / pengeluaran terlebih dahulu'
+                          : !newCategory
+                            ? 'Pilih kategori terlebih dahulu'
+                            : undefined
+                      }
+                      onChange={(e) => {
+                        const nextM = e.target.value;
+                        setNewMethod(nextM);
+                        if (!nextM) {
+                          setNewPemasukan('');
+                          setNewPengeluaran('');
+                          setNewNotes('');
+                        }
+                      }}
+                      className={`w-full px-1.5 py-1.5 text-[11px] rounded border border-slate-300 focus:border-[#0040C0] focus:outline-none ${
+                        !newDesc.trim() || !newCategory
+                          ? 'bg-slate-100 text-slate-400 cursor-not-allowed'
+                          : !newMethod
+                            ? 'bg-white text-slate-400 cursor-pointer'
+                            : 'bg-white text-slate-800 cursor-pointer'
+                      }`}
                     >
+                      <option value="">Pilih metode</option>
                       {PAYMENT_OPTIONS.map((m) => (
                         <option key={m} value={m}>
                           {m}
@@ -1297,43 +1505,105 @@ export function KeuanganKhususView({
                     </select>
                   </td>
                   <td className="px-2 py-1.5 border-r border-slate-100">
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      value={newPemasukan}
-                      onChange={(e) => {
-                        const val = e.target.value.replace(/[^\d]/g, '');
-                        setNewPemasukan(val);
-                        if (val) setNewPengeluaran('');
-                      }}
-                      onKeyDown={handleNewKeyDown}
-                      placeholder="0"
-                      className="w-full text-right font-mono tabular-nums font-semibold text-[#0040C0] px-2 py-1.5 text-xs rounded border border-slate-300 bg-white focus:border-[#0040C0] focus:outline-none"
-                    />
+                    <div
+                      className={`flex items-center px-2 py-1.5 rounded border border-slate-300 ${
+                        !newDesc.trim() || !newCategory || !newMethod
+                          ? 'bg-slate-100'
+                          : 'bg-white focus-within:border-[#0040C0]'
+                      }`}
+                    >
+                      {parseDigits(newPemasukan) > 0 && (
+                        <span className="font-mono text-[11px] font-semibold text-[#0040C0] shrink-0 select-none">
+                          Rp
+                        </span>
+                      )}
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        disabled={addingNew || !newDesc.trim() || !newCategory || !newMethod}
+                        title={
+                          !newDesc.trim()
+                            ? 'Isi nama pemasukan / pengeluaran terlebih dahulu'
+                            : !newCategory
+                              ? 'Pilih kategori terlebih dahulu'
+                              : !newMethod
+                                ? 'Pilih metode pembayaran terlebih dahulu'
+                                : undefined
+                        }
+                        value={parseDigits(newPemasukan) > 0 ? parseDigits(newPemasukan).toLocaleString('id-ID') : ''}
+                        onChange={(e) => {
+                          const val = e.target.value.replace(/[^\d]/g, '');
+                          setNewPemasukan(val);
+                          if (val) setNewPengeluaran('');
+                          else if (parseDigits(newPengeluaran) <= 0) setNewNotes('');
+                        }}
+                        onKeyDown={handleNewKeyDown}
+                        placeholder="0"
+                        className="w-full min-w-0 pl-1 text-right font-mono tabular-nums font-semibold text-[#0040C0] text-[11px] bg-transparent focus:outline-none placeholder:text-slate-300 disabled:text-slate-400 disabled:cursor-not-allowed"
+                      />
+                    </div>
+                  </td>
+                  <td className="px-2 py-1.5 border-r border-slate-100">
+                    <div
+                      className={`flex items-center px-2 py-1.5 rounded border border-slate-300 ${
+                        !newDesc.trim() || !newCategory || !newMethod
+                          ? 'bg-slate-100'
+                          : 'bg-white focus-within:border-[#DC2626]'
+                      }`}
+                    >
+                      {parseDigits(newPengeluaran) > 0 && (
+                        <span className="font-mono text-[11px] font-semibold text-[#DC2626] shrink-0 select-none">
+                          Rp
+                        </span>
+                      )}
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        disabled={addingNew || !newDesc.trim() || !newCategory || !newMethod}
+                        title={
+                          !newDesc.trim()
+                            ? 'Isi nama pemasukan / pengeluaran terlebih dahulu'
+                            : !newCategory
+                              ? 'Pilih kategori terlebih dahulu'
+                              : !newMethod
+                                ? 'Pilih metode pembayaran terlebih dahulu'
+                                : undefined
+                        }
+                        value={parseDigits(newPengeluaran) > 0 ? parseDigits(newPengeluaran).toLocaleString('id-ID') : ''}
+                        onChange={(e) => {
+                          const val = e.target.value.replace(/[^\d]/g, '');
+                          setNewPengeluaran(val);
+                          if (val) setNewPemasukan('');
+                          else if (parseDigits(newPemasukan) <= 0) setNewNotes('');
+                        }}
+                        onKeyDown={handleNewKeyDown}
+                        placeholder="0"
+                        className="w-full min-w-0 pl-1 text-right font-mono tabular-nums font-semibold text-[#DC2626] text-[11px] bg-transparent focus:outline-none placeholder:text-slate-300 disabled:text-slate-400 disabled:cursor-not-allowed"
+                      />
+                    </div>
                   </td>
                   <td className="px-2 py-1.5 border-r border-slate-100">
                     <input
                       type="text"
-                      inputMode="numeric"
-                      value={newPengeluaran}
-                      onChange={(e) => {
-                        const val = e.target.value.replace(/[^\d]/g, '');
-                        setNewPengeluaran(val);
-                        if (val) setNewPemasukan('');
-                      }}
-                      onKeyDown={handleNewKeyDown}
-                      placeholder="0"
-                      className="w-full text-right font-mono tabular-nums font-semibold text-[#DC2626] px-2 py-1.5 text-xs rounded border border-slate-300 bg-white focus:border-[#0040C0] focus:outline-none"
-                    />
-                  </td>
-                  <td className="px-2 py-1.5 border-r border-slate-100">
-                    <input
-                      type="text"
+                      disabled={
+                        addingNew ||
+                        !newDesc.trim() ||
+                        !newCategory ||
+                        !newMethod ||
+                        (parseDigits(newPemasukan) <= 0 && parseDigits(newPengeluaran) <= 0)
+                      }
+                      title={
+                        !newDesc.trim() || !newCategory || !newMethod
+                          ? 'Lengkapi uraian, kategori, dan metode pembayaran terlebih dahulu'
+                          : parseDigits(newPemasukan) <= 0 && parseDigits(newPengeluaran) <= 0
+                            ? 'Isi nominal Pemasukan atau Pengeluaran terlebih dahulu'
+                            : undefined
+                      }
                       value={newNotes}
                       onChange={(e) => setNewNotes(e.target.value)}
                       onKeyDown={handleNewKeyDown}
-                      placeholder="Catatan tambahan..."
-                      className="w-full px-2 py-1.5 text-xs rounded border border-slate-300 bg-white focus:border-[#0040C0] focus:outline-none"
+                      placeholder="Catatan tambahan"
+                      className="w-full px-2 py-1.5 text-xs rounded border border-slate-300 bg-white focus:border-[#0040C0] focus:outline-none disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
                     />
                   </td>
                   <td className="text-center px-2 py-1.5">
@@ -1358,21 +1628,45 @@ export function KeuanganKhususView({
                 <td colSpan={4} className="px-3 py-2.5 uppercase tracking-wide text-slate-700 border-r border-slate-200">
                   Total Tanggal {formatDateID(selectedDate)}
                 </td>
-                <td className="px-2.5 py-2.5 border-r border-slate-200 text-[#0040C0]">
+                <td className="px-2.5 py-2.5 border-r border-slate-200 text-[#0040C0] align-middle">
                   <RupiahCell value={dayTotals.pemasukan} showZeroDash />
+                  {dayTotals.pinjamanMasuk > 0 && (
+                    <div className="mt-1 pt-1 border-t border-slate-200/90 text-[10px] font-sans text-[#BE123C] font-semibold text-right tabular-nums whitespace-nowrap">
+                      Pinjaman {formatRupiah(dayTotals.pinjamanMasuk)}
+                    </div>
+                  )}
                 </td>
-                <td className="px-2.5 py-2.5 border-r border-slate-200 text-[#DC2626]">
+                <td className="px-2.5 py-2.5 border-r border-slate-200 text-[#DC2626] align-middle">
                   <RupiahCell value={dayTotals.pengeluaran} showZeroDash />
+                  {dayTotals.pembayaranUtang > 0 && (
+                    <div className="mt-1 pt-1 border-t border-slate-200/90 text-[10px] font-sans text-emerald-700 font-semibold text-right tabular-nums whitespace-nowrap">
+                      Utang {formatRupiah(dayTotals.pembayaranUtang)}
+                    </div>
+                  )}
                 </td>
-                <td colSpan={2} className="px-2.5 py-2.5 text-[11px]">
-                  <span className="text-slate-500 font-medium">Selisih: </span>
-                  <span
-                    className={`font-mono tabular-nums font-bold ${
-                      dayTotals.saldo >= 0 ? 'text-emerald-700' : 'text-[#DC2626]'
-                    }`}
-                  >
-                    {formatRupiah(dayTotals.saldo)}
-                  </span>
+                <td colSpan={2} className="px-2.5 py-2.5 text-[11px] align-middle">
+                  <div className="space-y-1">
+                    <div>
+                      <span className="text-slate-500 font-medium">Selisih: </span>
+                      <span
+                        className={`font-mono tabular-nums font-bold ${
+                          dayTotals.saldo >= 0 ? 'text-emerald-700' : 'text-[#DC2626]'
+                        }`}
+                      >
+                        {formatRupiah(dayTotals.saldo)}
+                      </span>
+                    </div>
+                    {dayTotals.pinjamanMasuk > 0 && (
+                      <div className="text-[10px] font-semibold text-[#BE123C] whitespace-nowrap">
+                        Pinjaman: {formatRupiah(dayTotals.pinjamanMasuk)}
+                      </div>
+                    )}
+                    {dayTotals.pembayaranUtang > 0 && (
+                      <div className="text-[10px] font-semibold text-emerald-700 whitespace-nowrap">
+                        Bayar Utang: {formatRupiah(dayTotals.pembayaranUtang)}
+                      </div>
+                    )}
+                  </div>
                 </td>
               </tr>
             </tfoot>
@@ -1445,7 +1739,7 @@ export function KeuanganKhususView({
                       <RupiahCell value={row.pemasukan} showZeroDash />
                       {row.pinjamanMasuk > 0 && (
                         <div className="text-[10px] font-medium text-[#BE123C] text-right mt-0.5 tabular-nums">
-                          + Pinjaman {formatRupiahCompact(row.pinjamanMasuk)}
+                          Pinjaman {formatRupiahCompact(row.pinjamanMasuk)}
                         </div>
                       )}
                     </td>
@@ -1501,7 +1795,7 @@ export function KeuanganKhususView({
                     <RupiahCell value={periodTotals.pemasukan} showZeroDash />
                     {periodTotals.pinjamanMasuk > 0 && (
                       <div className="text-[10px] font-medium text-[#BE123C] text-right mt-0.5 tabular-nums">
-                        + Pinjaman {formatRupiahCompact(periodTotals.pinjamanMasuk)}
+                        Pinjaman {formatRupiahCompact(periodTotals.pinjamanMasuk)}
                       </div>
                     )}
                   </td>
@@ -1533,7 +1827,7 @@ export function KeuanganKhususView({
           onDeleteCategory={async (name) => {
             await onDeleteCustomCategory(name);
             if (newCategory.trim().toLowerCase() === name.trim().toLowerCase()) {
-              setNewCategory(MONTHLY_DIRECTOR_CATEGORIES[0]);
+              setNewCategory('');
             }
           }}
           onClose={() => setShowManageCats(false)}

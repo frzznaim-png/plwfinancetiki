@@ -1,5 +1,6 @@
 import { EXPENSE_PIE_COLORS, getCategorySortRank } from '../types/finance';
 import { formatRupiah, getLocalTimeZoneId, getLocalTimezoneLabel } from './formatters';
+import { stripCorpExtraMarker } from './corpExtra';
 import type { HolidayRouteKey } from './holidayTheme';
 import {
   createHdCanvas,
@@ -929,7 +930,7 @@ export async function downloadCorporateReportAsJpg(
     scratchCtx.font = `700 ${fSize}px ${SANS}`;
     const descLines = wrapTextFull(scratchCtx, r.description, colWidths[2] - 32);
     scratchCtx.font = `500 ${fSize - 1}px ${SANS}`;
-    const noteLines = wrapTextFull(scratchCtx, r.notes || '—', colWidths[5] - 32);
+    const noteLines = wrapTextFull(scratchCtx, stripCorpExtraMarker(r.notes) || '—', colWidths[5] - 32);
     scratchCtx.font = `500 ${fSize - 1.5}px ${SANS}`;
     const updLines = wrapTextFull(scratchCtx, r.updatedLabel, colWidths[6] - 32);
     const maxLines = Math.max(dateLines.length, descLines.length, noteLines.length, updLines.length);
@@ -1146,7 +1147,7 @@ export async function downloadCorporateReportAsJpg(
           ctx.fillText(r.isPaid ? 'Sudah Dibayar' : 'Belum Dibayar', rx + colWidths[c] / 2, midY);
         } else if (c === 5) {
           ctx.textAlign = 'left';
-          ctx.fillStyle = r.notes ? '#334155' : '#94A3B8';
+          ctx.fillStyle = stripCorpExtraMarker(r.notes) ? '#334155' : '#94A3B8';
           ctx.font = `500 ${fSize - 1}px ${SANS}`;
           drawLines(m.noteLines, rx + 16);
         } else if (c === 6) {
@@ -1328,7 +1329,8 @@ export async function downloadSubAgenReportAsJpg(
     scratchCtx.font = `700 ${rFont}px ${SANS}`;
     const nameLines = wrapTextFull(scratchCtx, d.subAgenName, rCols[1] - 24);
     scratchCtx.font = `500 ${rFont}px ${SANS}`;
-    const descCombined = d.notes ? `${d.description} · ${d.notes}` : d.description;
+    const cleanNote = stripCorpExtraMarker(d.notes);
+    const descCombined = cleanNote ? `${d.description} · ${cleanNote}` : d.description;
     const descLines = wrapTextFull(scratchCtx, descCombined, rCols[2] - 26);
     const maxL = Math.max(dateLines.length, nameLines.length, descLines.length);
     const height = Math.max(rBaseRowH, maxL * rLineH + 20);
@@ -1794,7 +1796,8 @@ export async function downloadDebtReportAsJpg(payload: DebtReportJpgPayload): Pr
     scratch.font = `700 16px ${SANS}`;
     const nameLines = wrapTextFull(scratch, r.lenderName, colWidths[3] - 32);
     scratch.font = `500 13.5px ${SANS}`;
-    const noteLines = r.notes ? wrapTextFull(scratch, r.notes, colWidths[3] - 32) : [];
+    const cleanNote = stripCorpExtraMarker(r.notes);
+    const noteLines = cleanNote ? wrapTextFull(scratch, cleanNote, colWidths[3] - 32) : [];
     const metaText = r.updatedBy ? `${r.updatedBy}${r.updatedLabel ? ` · ${r.updatedLabel}` : ''}` : r.updatedLabel || '—';
     scratch.font = `500 13.5px ${SANS}`;
     const metaLines = wrapTextFull(scratch, metaText, colWidths[7] - 28);
@@ -2171,7 +2174,7 @@ export async function downloadCodReportAsJpg(payload: CodReportJpgPayload): Prom
     scratchCtx.font = `700 ${fSize}px ${SANS}`;
     const recLines = wrapTextFull(scratchCtx, destText, colWidths[2] - 28);
     scratchCtx.font = `500 ${fSize - 1}px ${SANS}`;
-    const metaText = [r.notes, r.updatedLabel, r.restoredLabel].filter(Boolean).join(' · ') || '—';
+    const metaText = [stripCorpExtraMarker(r.notes), r.updatedLabel, r.restoredLabel].filter(Boolean).join(' · ') || '—';
     const metaLines = wrapTextFull(scratchCtx, metaText, colWidths[7] - 28);
     const maxLines = Math.max(recLines.length, metaLines.length);
     return {
@@ -2482,7 +2485,7 @@ export async function downloadDetailReportAsJpg(
     scratchCtx.font = `700 ${fSize}px ${REPORT_SANS}`;
     const descLines = wrapTextFull(scratchCtx, r.description, colWidths[2] - 28);
     scratchCtx.font = `500 ${fSize - 1}px ${REPORT_SANS}`;
-    const noteLines = wrapTextFull(scratchCtx, r.notes || '—', colWidths[5] - 28);
+    const noteLines = wrapTextFull(scratchCtx, stripCorpExtraMarker(r.notes) || '—', colWidths[5] - 28);
     scratchCtx.font = `500 ${fSize - 2}px ${REPORT_SANS}`;
     const updLines = wrapTextFull(scratchCtx, r.updatedLabel || '—', colWidths[6] - 28);
     const maxLines = Math.max(dateLines.length, descLines.length, noteLines.length, updLines.length);
@@ -2697,7 +2700,7 @@ export async function downloadDetailReportAsJpg(
           }
         } else if (ci === 5) {
           ctx.textAlign = 'left';
-          ctx.fillStyle = r.notes ? '#334155' : '#94A3B8';
+          ctx.fillStyle = stripCorpExtraMarker(r.notes) ? '#334155' : '#94A3B8';
           ctx.font = `500 ${fSize - 1}px ${REPORT_SANS}`;
           drawLines(m.noteLines, rx + 14);
         } else if (ci === 6) {

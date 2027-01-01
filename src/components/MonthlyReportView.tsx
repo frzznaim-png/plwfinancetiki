@@ -40,6 +40,7 @@ interface MonthlyReportViewProps {
   selectedMonth: number; // 1..12
   onChangeMonth: (month: number) => void;
   transactions: FinancialTransaction[];
+  cumulativeTransactions?: FinancialTransaction[];
   debts?: DebtRecord[];
   canAccessKhusus?: boolean;
   onOpenUtang?: () => void;
@@ -51,6 +52,7 @@ export function MonthlyReportView({
   selectedMonth,
   onChangeMonth,
   transactions,
+  cumulativeTransactions,
   debts = [],
   canAccessKhusus = false,
   onOpenUtang,
@@ -67,8 +69,16 @@ export function MonthlyReportView({
     [transactions, selectedYear, selectedMonth]
   );
 
+  const carryUpToMonth = useMemo(() => {
+    const source = cumulativeTransactions ?? transactions;
+    return source.filter(
+      (tx) => tx.year < selectedYear || (tx.year === selectedYear && tx.month <= selectedMonth)
+    );
+  }, [cumulativeTransactions, transactions, selectedYear, selectedMonth]);
+
   const totals = useMemo(() => {
     const fin = computeFinancialTotals(monthTxs, { includePaidCorporate: true });
+    const carry = computeFinancialTotals(carryUpToMonth, { includePaidCorporate: true });
     let latestTx: FinancialTransaction | null = null;
     let latestMs = 0;
 
@@ -99,13 +109,13 @@ export function MonthlyReportView({
       tikikuQris: fin.tikikuQris,
       corporateTotal: fin.corporateTotal,
       corporatePaid: fin.corporatePaid,
-      corporateUnpaid: fin.corporateUnpaid,
+      corporateUnpaid: carry.corporateUnpaid,
       codPaid: fin.codPaid,
-      codUnpaid: fin.codUnpaid,
+      codUnpaid: carry.codUnpaid,
       count: monthTxs.length,
       latestTx,
     };
-  }, [monthTxs]);
+  }, [monthTxs, carryUpToMonth]);
 
   const debtSummary = useMemo(() => {
     let dailyUnpaid = 0;
@@ -169,6 +179,19 @@ export function MonthlyReportView({
     const map = new Map<string, { name: string; value: number; count: number }>();
     for (const tx of monthTxs) {
       if (tx.type !== 'pengeluaran') continue;
+      const cat = normalizeDisplayCategory(tx.category);
+      const existing = map.get(cat) || { name: cat, value: 0, count: 0 };
+      existing.value += tx.amount;
+      existing.count += 1;
+      map.set(cat, existing);
+    }
+    return Array.from(map.values());
+  }, [monthTxs]);
+
+  const incomeSlices = useMemo(() => {
+    const map = new Map<string, { name: string; value: number; count: number }>();
+    for (const tx of monthTxs) {
+      if (tx.type !== 'pemasukan' || !countsInSummaryIncome(tx)) continue;
       const cat = normalizeDisplayCategory(tx.category);
       const existing = map.get(cat) || { name: cat, value: 0, count: 0 };
       existing.value += tx.amount;
@@ -387,43 +410,27 @@ export function MonthlyReportView({
         </div>
       </div>
 
-      {/* 6 KPI Summary Cards (aligned with Dashboard, Daily, Annual, and Utang) */}
+      {/* Clean KPI Summary Cards (carry-over balances across years/months, Pemasukan Usaha & Pinjaman strictly separated) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3">
         <KpiCard
           tone="blue"
           label="Pemasukan Usaha"
           value={formatRupiah(totals.pemasukan)}
-          sub={
-            totals.pinjamanMasuk > 0
-              ? `+ Pinj. ${formatRupiah(totals.pinjamanMasuk)} · Total ${formatRupiah(totals.totalKasMasuk)}`
-              : `${byDay.length} hari`
-          }
         />
         <KpiCard
           tone="red"
           label="Total Pengeluaran"
           value={formatRupiah(totals.pengeluaran)}
-          sub={
-            totals.pembayaranUtang > 0
-              ? `Utang ${formatRupiah(totals.pembayaranUtang)} · Kas ${formatRupiah(totals.saldo)}`
-              : `Saldo Kas: ${formatRupiah(totals.saldo)}`
-          }
         />
         <KpiCard
           tone={totals.saldoTunai >= 0 ? 'emerald' : 'red'}
           label="Saldo Tunai"
           value={formatRupiah(totals.saldoTunai)}
-          sub={`Masuk ${formatRupiah(totals.tunaiIn)} − Keluar ${formatRupiah(totals.tunaiOut)}`}
         />
         <KpiCard
           tone="indigo"
           label="Saldo Non-Tunai"
           value={formatRupiah(totals.saldoNonTunai)}
-          sub={
-            totals.nonTunaiOut > 0
-              ? `Tf ${formatRupiah(totals.nonTunaiTransfer)} · QRIS ${formatRupiah(totals.nonTunaiQris)} − ${formatRupiah(totals.nonTunaiOut)}`
-              : `Tf: ${formatRupiah(totals.nonTunaiTransfer)} · QRIS: ${formatRupiah(totals.nonTunaiQris)}`
-          }
         />
         <PiutangKpiCard
           corporateUnpaid={totals.corporateUnpaid}
@@ -438,15 +445,13 @@ export function MonthlyReportView({
           onClick={() => onOpenUtang?.()}
           sub={
             debtSummary.unpaidCount > 0
-              ? canAccessKhusus && debtSummary.khususUnpaid > 0
-                ? `Harian: ${formatRupiahCompact(debtSummary.dailyUnpaid)} · Khusus: ${formatRupiahCompact(debtSummary.khususUnpaid)}`
-                : `${debtSummary.unpaidCount} belum lunas${debtSummary.partialCount > 0 ? ` (${debtSummary.partialCount} dicicil)` : ''}`
-              : 'Tidak ada utang aktif'
+              ? `${debtSummary.unpaidCount} belum lunas`
+              : undefined
           }
         />
       </div>
 
-      {/* Charts Row: Daily Trend Bar + Expense Category Donut */}
+      {/* Charts Row: Daily Trend Bar + Income & Expense Category Donuts */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-stretch">
         <div className="xl:col-span-7 bg-white border border-slate-200 rounded-xl p-5 flex flex-col">
           <h3 className="text-sm font-bold text-slate-900 mb-0.5">
@@ -496,7 +501,15 @@ export function MonthlyReportView({
           )}
         </div>
 
-        <div className="xl:col-span-5">
+        <div className="xl:col-span-5 flex flex-col gap-4">
+          <ExpenseDonutChart
+            variant="income"
+            title={`Proporsi Pemasukan per Kategori (${monthName})`}
+            subtitle="Diagram bulat porsi masing-masing kategori pemasukan usaha bulan ini"
+            data={incomeSlices}
+            emptyMessage={`Belum ada pemasukan usaha tercatat di bulan ${monthName} ${selectedYear}.`}
+            onSliceClick={(name) => setSelectedCategory(name)}
+          />
           <ExpenseDonutChart
             title={`Proporsi Pengeluaran per Kategori (${monthName})`}
             subtitle="Diagram bulat porsi masing-masing kategori pengeluaran bulan ini"

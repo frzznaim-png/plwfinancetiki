@@ -28,6 +28,7 @@ import { formatDateID, formatRupiah, formatTimeWithTzID } from '../lib/formatter
 import { KpiCard } from './KpiCard';
 import { AppModal } from './AppModal';
 import { UserAvatarChip } from './UserAvatarChip';
+import { stripCorpExtraMarker } from '../lib/corpExtra';
 
 interface TrashViewProps {
   isAdmin: boolean;
@@ -161,7 +162,7 @@ export function TrashView({
         item.title,
         item.category || '',
         item.sourceLabel,
-        item.notes || '',
+        stripCorpExtraMarker(item.notes),
         item.resi || '',
         item.deletedByName,
         item.restoredByName || '',
@@ -259,7 +260,7 @@ export function TrashView({
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
             Segarkan
           </button>
-          {isAdmin && counts.active > 0 && (
+          {counts.active > 0 && (
             <button
               type="button"
               onClick={() => setConfirmEmptyOpen(true)}
@@ -422,9 +423,9 @@ export function TrashView({
                           )}
                           {item.paymentMethod && <span>· {item.paymentMethod}</span>}
                         </div>
-                        {item.notes && (
+                        {stripCorpExtraMarker(item.notes) && (
                           <p className="text-[10.5px] text-slate-500 mt-0.5 break-words">
-                            {item.notes}
+                            {stripCorpExtraMarker(item.notes)}
                           </p>
                         )}
                       </td>
@@ -488,17 +489,15 @@ export function TrashView({
                                 )}
                                 Pulihkan
                               </button>
-                              {isAdmin && (
-                                <button
-                                  type="button"
-                                  disabled={isBusy}
-                                  onClick={() => setConfirmPermanent(item)}
-                                  title="Hapus permanen"
-                                  className="p-1.5 rounded-lg border border-red-200 text-[#DC2626] hover:bg-red-50 disabled:opacity-50 cursor-pointer"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
-                              )}
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => setConfirmPermanent(item)}
+                                title="Hapus permanen"
+                                className="p-1.5 rounded-lg border border-red-200 text-[#DC2626] hover:bg-red-50 disabled:opacity-50 cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
                             </div>
                             {(() => {
                               const rem = formatRemainingRetentionID(item.deletedAtMs);

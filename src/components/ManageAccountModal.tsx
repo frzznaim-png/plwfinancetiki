@@ -316,7 +316,7 @@ export function ManageAccountModal({
             </div>
             <div className="min-w-0">
               <h2 className="text-sm font-bold">Kelola Akun</h2>
-              <p className="text-[11px] text-blue-100/90 truncate">
+              <p className="text-[11px] text-blue-100/90 leading-snug break-words">
                 {sessionUser.displayName} · @{sessionUser.username} · {roleLabel}
               </p>
             </div>
@@ -531,7 +531,7 @@ export function ManageAccountModal({
                   </div>
                   <div className="min-w-0">
                     <p className="text-xs font-bold text-slate-900">Akun Google &amp; Cloud Firestore</p>
-                    <p className="text-[11px] text-slate-600 truncate">
+                    <p className="text-[11px] text-slate-600 leading-snug break-all">
                       {sessionUser.googleEmail ||
                         firebaseUser?.email ||
                         'Belum ada akun Google terhubung'}
@@ -981,10 +981,10 @@ export function ManageAccountModal({
                         />
                       )}
                       <div className="flex-1 min-w-0">
-                        <p className="text-xs font-bold text-slate-900 truncate">
+                        <p className="text-xs font-bold text-slate-900 leading-snug break-words">
                           {acc.displayName}
                         </p>
-                        <p className="text-[11px] text-slate-500 truncate">
+                        <p className="text-[11px] text-slate-500 leading-snug break-all">
                           @{acc.username}
                           {acc.googleEmailHint ? ` · ${acc.googleEmailHint}` : ''}
                         </p>

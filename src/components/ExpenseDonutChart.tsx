@@ -17,12 +17,27 @@ export interface ExpenseSlice {
   count: number;
 }
 
+export const INCOME_PIE_COLORS = [
+  '#0040C0',
+  '#0F766E',
+  '#059669',
+  '#0284C7',
+  '#1E3A8A',
+  '#2563EB',
+  '#0D9488',
+  '#4F46E5',
+  '#15803D',
+  '#0369A1',
+] as const;
+
 interface ExpenseDonutChartProps {
   title: string;
   subtitle: string;
   data: ExpenseSlice[];
   emptyMessage?: string;
   onSliceClick?: (name: string) => void;
+  variant?: 'expense' | 'income';
+  totalLabel?: string;
 }
 
 export function ExpenseDonutChart({
@@ -31,7 +46,13 @@ export function ExpenseDonutChart({
   data,
   emptyMessage = 'Belum ada pengeluaran tercatat untuk periode ini.',
   onSliceClick,
+  variant = 'expense',
+  totalLabel,
 }: ExpenseDonutChartProps) {
+  const palette = variant === 'income' ? INCOME_PIE_COLORS : EXPENSE_PIE_COLORS;
+  const amountColor = variant === 'income' ? 'text-[#0040C0]' : 'text-[#DC2626]';
+  const centerLabel = totalLabel || (variant === 'income' ? 'Total Masuk' : 'Total Keluar');
+
   const sorted = useMemo(
     () => [...data].filter((item) => item.value > 0).sort((a, b) => b.value - a.value),
     [data]
@@ -82,7 +103,7 @@ export function ExpenseDonutChart({
                   {sorted.map((entry, idx) => (
                     <Cell
                       key={entry.name}
-                      fill={EXPENSE_PIE_COLORS[idx % EXPENSE_PIE_COLORS.length]}
+                      fill={palette[idx % palette.length]}
                       className={onSliceClick ? 'cursor-pointer hover:opacity-85 transition-opacity' : undefined}
                     />
                   ))}
@@ -105,7 +126,7 @@ export function ExpenseDonutChart({
             {/* Donut Center Total */}
             <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center px-3">
               <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                Total Keluar
+                {centerLabel}
               </span>
               <span className="text-xs font-bold font-mono tabular-nums text-slate-900 mt-0.5">
                 {formatRupiahCompact(totalExpense)}
@@ -131,7 +152,7 @@ export function ExpenseDonutChart({
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {sorted.map((item, idx) => {
-                  const color = EXPENSE_PIE_COLORS[idx % EXPENSE_PIE_COLORS.length];
+                  const color = palette[idx % palette.length];
                   const pct = totalExpense > 0 ? (item.value / totalExpense) * 100 : 0;
                   return (
                     <tr
@@ -158,7 +179,7 @@ export function ExpenseDonutChart({
                       <td className="px-2 py-1.5 text-right font-mono tabular-nums font-semibold text-slate-700 border-r border-slate-100">
                         {pct.toFixed(1)}%
                       </td>
-                      <td className="px-2.5 py-1.5 font-semibold text-[#DC2626]">
+                      <td className={`px-2.5 py-1.5 font-semibold ${amountColor}`}>
                         <RupiahCell value={item.value} />
                       </td>
                     </tr>
@@ -171,7 +192,7 @@ export function ExpenseDonutChart({
                   <td className="px-2 py-1.5 text-right font-mono tabular-nums border-r border-slate-200">
                     100.0%
                   </td>
-                  <td className="px-2.5 py-1.5 text-[#DC2626]">
+                  <td className={`px-2.5 py-1.5 ${amountColor}`}>
                     <RupiahCell value={totalExpense} />
                   </td>
                 </tr>

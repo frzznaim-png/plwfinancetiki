@@ -10,6 +10,7 @@ import {
   resolveReportCanvasPalette,
 } from './reportCanvasTheme';
 import { parseCorporateNoteLine } from './corporateNoteFormat';
+import { stripCorpExtraMarker } from './corpExtra';
 
 export interface DailyReportJpgRow {
   no: number;
@@ -27,6 +28,17 @@ export interface DailyReportJpgRow {
   isDebt?: boolean;
   debtKind?: 'borrow' | 'repay';
   restoredLabel?: string;
+}
+
+export interface DailyReportBrankasItem {
+  label: string;
+  amount: number;
+}
+
+export interface DailyReportBrankasSummary {
+  totalBalance: number;
+  includesTodayCash?: boolean;
+  items: DailyReportBrankasItem[];
 }
 
 export interface DailyReportJpgPayload {
@@ -58,6 +70,7 @@ export interface DailyReportJpgPayload {
   latestUpdatedBy: string;
   dailyNote?: string;
   downloadedByName?: string;
+  brankas?: DailyReportBrankasSummary;
 }
 
 // A4 Landscape proportions (297mm x 210mm) at ~200 DPI
@@ -431,7 +444,45 @@ export async function downloadDailyReportAsJpg(
     noteLines.length > 0
       ? 54 + noteLines.length * noteLineH + 22
       : 0;
-  const bottomFooterReserve = 78 + notesGap + notesBoxH;
+
+  const brankasData = payload.brankas;
+  const brankasItems = (brankasData?.items || []).filter((it) => it.amount !== 0);
+  const brankasCols = 2;
+  const brankasLeftCardW = 520;
+  const brankasInnerPad = 14;
+  const brankasPanelGap = 20;
+  const brankasColGap = 18;
+  const brankasRw = CONTENT_W - brankasInnerPad * 2 - brankasLeftCardW - brankasPanelGap;
+  const brankasItemW = (brankasRw - 12 - brankasColGap * (brankasCols - 1)) / brankasCols;
+  const brankasRowsCount = brankasItems.length > 0 ? Math.ceil(brankasItems.length / brankasCols) : 0;
+  const brankasPrepared: Array<{
+    labelLines: string[];
+    amtStr: string;
+    amount: number;
+    rowH: number;
+  }> = [];
+  const brankasRowHeights: number[] = Array(brankasRowsCount).fill(42);
+  if (brankasItems.length > 0) {
+    brankasItems.forEach((it, idx) => {
+      const amtStr = formatRupiah(it.amount);
+      ctx.font = `700 16px ${MONO}`;
+      const amtW = ctx.measureText(amtStr).width;
+      const maxLabelW = Math.max(120, brankasItemW - amtW - 38);
+      ctx.font = `600 15.5px ${SANS}`;
+      const labelLines = wrapTextFull(ctx, it.label, maxLabelW);
+      const cellH = Math.max(42, labelLines.length * 20 + 18);
+      const rIdx = Math.floor(idx / brankasCols);
+      brankasRowHeights[rIdx] = Math.max(brankasRowHeights[rIdx], cellH);
+      brankasPrepared.push({ labelLines, amtStr, amount: it.amount, rowH: cellH });
+    });
+  }
+  const brankasItemsTotalH = brankasRowHeights.reduce((sum, h) => sum + h + 8, 0);
+  const brankasGap = brankasData ? 20 : 0;
+  const brankasBoxH = brankasData
+    ? Math.max(138, brankasInnerPad * 2 + 44 + brankasItemsTotalH + 8)
+    : 0;
+
+  const bottomFooterReserve = 78 + notesGap + notesBoxH + brankasGap + brankasBoxH;
 
   const kpiY = headerStripH + kpiGapY;
   const tableTop = kpiY + kpiH + tableGapY;
@@ -488,7 +539,7 @@ export async function downloadDailyReportAsJpg(
     const catLines = catLabel ? wrapTextFull(scratchCtx, catLabel, colWidths[2] - 32) : [''];
 
     // Notes / Keterangan column
-    const rawNote = row.notes || '—';
+    const rawNote = stripCorpExtraMarker(row.notes) || '—';
     const isSplitNote = rawNote.includes(' | ');
     const noteFontSz = isSplitNote ? Math.max(18.5, fontSmallSize - 0.5) : fontSmallSize;
     scratchCtx.font = `${isSplitNote ? '600' : '500'} ${noteFontSz}px ${SANS}`;
@@ -912,7 +963,7 @@ export async function downloadDailyReportAsJpg(
         }
       } else if (c === 5) {
         ctx.textAlign = 'left';
-        ctx.fillStyle = row.notes ? '#334155' : '#94A3B8';
+        ctx.fillStyle = stripCorpExtraMarker(row.notes) ? '#334155' : '#94A3B8';
         const noteFontSz = measured.isSplitNote ? Math.max(18.5, fontSmallSize - 0.5) : fontSmallSize;
         const noteLH = Math.round(noteFontSz * 1.35);
         ctx.font = `${measured.isSplitNote ? '600' : '500'} ${noteFontSz}px ${SANS}`;
@@ -1196,6 +1247,121 @@ export async function downloadDailyReportAsJpg(
         lx += ctx.measureText(seg.text).width;
       }
     });
+  }
+
+  // Brankas Summary Card + Non-Zero Breakdown (matching Brankas menu & reference card)
+  if (brankasData) {
+    const brankasY = tableTop + tableTotalH + notesGap + notesBoxH + brankasGap;
+    const leftCardW = brankasLeftCardW;
+    const panelGap = brankasPanelGap;
+
+    // Outer light container
+    ctx.save();
+    drawRoundedRect(ctx, PAD_X, brankasY, CONTENT_W, brankasBoxH, 16);
+    ctx.fillStyle = '#F8FAFC';
+    ctx.fill();
+    ctx.strokeStyle = '#CBD5E1';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.restore();
+
+    // Left dark-blue primary card matching reference
+    const innerPad = brankasInnerPad;
+    const innerH = brankasBoxH - innerPad * 2;
+    ctx.save();
+    drawRoundedRect(ctx, PAD_X + innerPad, brankasY + innerPad, leftCardW, innerH, 14);
+    ctx.fillStyle = '#002B7F';
+    ctx.fill();
+    ctx.restore();
+
+    const bx = PAD_X + innerPad + 28;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.fillStyle = '#DBEAFE';
+    ctx.font = `700 17px ${SANS}`;
+    ctx.fillText('TOTAL UANG DI BRANKAS', bx, brankasY + innerPad + 22);
+
+    const bValStr = formatRupiah(brankasData.totalBalance);
+    const bValSize = fitSingleLineFontSize(
+      ctx,
+      bValStr,
+      leftCardW - 56,
+      '700',
+      MONO,
+      40,
+      24
+    );
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = `700 ${bValSize}px ${MONO}`;
+    ctx.fillText(bValStr, bx, brankasY + innerPad + 50);
+
+    ctx.fillStyle = '#BFDBFE';
+    ctx.font = `500 15.5px ${SANS}`;
+    ctx.fillText(
+      brankasData.includesTodayCash
+        ? 'Termasuk tunai penjualan hari ini'
+        : 'Seluruh isi brankas saat ini',
+      bx,
+      brankasY + innerPad + innerH - 34
+    );
+
+    // Right breakdown panel: Rincian Uang di Brankas (full text wrap, zero truncation)
+    const rx = PAD_X + innerPad + leftCardW + panelGap;
+
+    ctx.fillStyle = '#002B7F';
+    ctx.font = `700 17px ${SANS}`;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.fillText('RINCIAN UANG DI BRANKAS', rx + 6, brankasY + innerPad + 10);
+
+    if (brankasPrepared.length === 0) {
+      ctx.fillStyle = '#64748B';
+      ctx.font = `500 17px ${SANS}`;
+      ctx.fillText('Belum ada uang tercatat di brankas saat ini.', rx + 6, brankasY + innerPad + 52);
+    } else {
+      const colGap = brankasColGap;
+      const itemW = brankasItemW;
+      const rowTops: number[] = [];
+      let cursorY = brankasY + innerPad + 44;
+      brankasRowHeights.forEach((h) => {
+        rowTops.push(cursorY);
+        cursorY += h + 8;
+      });
+
+      brankasPrepared.forEach((it, idx) => {
+        const col = idx % brankasCols;
+        const rowIdx = Math.floor(idx / brankasCols);
+        const ix = rx + 6 + col * (itemW + colGap);
+        const iy = rowTops[rowIdx];
+        const cardH = brankasRowHeights[rowIdx];
+
+        ctx.save();
+        drawRoundedRect(ctx, ix, iy, itemW, cardH, 8);
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fill();
+        ctx.strokeStyle = '#E2E8F0';
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+        ctx.restore();
+
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = '#334155';
+        ctx.font = `600 15.5px ${SANS}`;
+        const lineH = 20;
+        const totalTextH = it.labelLines.length * lineH;
+        const textStartY = iy + (cardH - totalTextH) / 2 + lineH / 2;
+        it.labelLines.forEach((line, lIdx) => {
+          ctx.fillText(line, ix + 14, textStartY + lIdx * lineH);
+        });
+
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = it.amount < 0 ? '#DC2626' : '#0F172A';
+        ctx.font = `700 16px ${MONO}`;
+        ctx.fillText(it.amtStr, ix + itemW - 14, iy + cardH / 2);
+      });
+    }
   }
 
   // Bottom Document Footer Metadata + subtle themed bottom bar

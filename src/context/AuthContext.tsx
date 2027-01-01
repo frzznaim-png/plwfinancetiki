@@ -123,10 +123,14 @@ interface AuthContextValue {
   firebaseUser: User | null;
   firebaseReady: boolean;
   firebaseLinked: boolean;
+  isFirestoreAdmin: boolean;
+  firestoreProfileReady: boolean;
+  firestoreProfileError: string | null;
   cloudSyncVersion: number;
   cloudSyncBusy: boolean;
   googleAutoLinkStatus: 'idle' | 'linking' | 'linked' | 'blocked' | 'cancelled' | 'error';
   googleAutoLinkMessage: string | null;
+  ensureFirebaseProfileReady: () => Promise<{ ready: boolean; isAdmin: boolean; error?: string }>;
 
   // Actions
   loginWithCredentials: (
@@ -139,7 +143,7 @@ interface AuthContextValue {
     loginHint?: string;
     keepCurrentSessionOnFail?: boolean;
   }) => Promise<{ ok: boolean; user?: AppSessionUser; restoredFromCloud?: boolean; error?: string; code?: string }>;
-  reconcileAccountsFromCloud: () => Promise<{ ok: boolean; restoredCount: number; updatedCount: number; pushedCount: number; error?: string }>;
+  reconcileAccountsFromCloud: () => Promise<{ ok: boolean; restoredCount: number; updatedCount: number; pushedCount: number; cloudAdminMissing?: boolean; error?: string }>;
   syncAllCloud: (options?: {
     forceSelectAccount?: boolean;
     loginHint?: string;
@@ -151,6 +155,7 @@ interface AuthContextValue {
     email?: string;
     gmailLinked?: boolean;
     gmailMessage?: string;
+    cloudAdminMissing?: boolean;
     reconciled?: { restoredCount: number; updatedCount: number; pushedCount: number };
     error?: string;
   }>;
@@ -284,63 +289,173 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }>
   >([]);
 
+  const [isFirestoreAdmin, setIsFirestoreAdmin] = useState(false);
+  const [firestoreProfileReady, setFirestoreProfileReady] = useState(false);
+  const [firestoreProfileError, setFirestoreProfileError] = useState<string | null>(null);
   const lastHeartbeatRef = useRef(0);
   const linkingInFlightRef = useRef(false);
+  const provisioningRef = useRef<{
+    uid: string;
+    promise: Promise<{ ready: boolean; isAdmin: boolean; error?: string }>;
+  } | null>(null);
   const sessionUserRef = useRef<AppSessionUser | null>(null);
   sessionUserRef.current = sessionUser;
 
-  // Ensure Firestore user doc exists when a verified Google user is signed in
-  const provisionFirebaseProfile = useCallback(async (user: User) => {
-    if (!user.emailVerified) return;
-    const isBootstrap = isBootstrapAdminEmail(user.email);
+  // Ensure Firestore user doc exists and detect Firestore admin status when a verified Google user is signed in
+  const provisionFirebaseProfile = useCallback(
+    async (user: User): Promise<{ ready: boolean; isAdmin: boolean; error?: string }> => {
+      if (!user.emailVerified) {
+        setIsFirestoreAdmin(false);
+        setFirestoreProfileReady(false);
+        const msg = 'Email akun Google belum terverifikasi.';
+        setFirestoreProfileError(msg);
+        return { ready: false, isAdmin: false, error: msg };
+      }
 
-    try {
-      if (isBootstrap) {
-        const adminRef = doc(db, 'admins', user.uid);
-        const adminSnap = await getDoc(adminRef);
-        if (!adminSnap.exists()) {
-          await setDoc(adminRef, {
-            uid: user.uid,
-            grantedBy: user.uid,
-            createdAt: serverTimestamp(),
-          });
+      if (provisioningRef.current && provisioningRef.current.uid === user.uid) {
+        return provisioningRef.current.promise;
+      }
+
+      const task = (async (): Promise<{ ready: boolean; isAdmin: boolean; error?: string }> => {
+        const isBootstrap = isBootstrapAdminEmail(user.email);
+        let adminGranted = false;
+        let lastError: string | undefined;
+
+        try {
+          if (isBootstrap) {
+            try {
+              const adminRef = doc(db, 'admins', user.uid);
+              const adminSnap = await getDoc(adminRef);
+              if (!adminSnap.exists()) {
+                await setDoc(adminRef, {
+                  uid: user.uid,
+                  grantedBy: user.uid,
+                  createdAt: serverTimestamp(),
+                });
+              }
+              adminGranted = true;
+              try {
+                await ensureDefaultMenusForAdmin(user.uid);
+              } catch {
+                // Non-fatal: menus may already exist or rules may not be updated yet
+              }
+            } catch {
+              // Live Firestore Rules may not yet include this bootstrap email;
+              // check existing admin record and fall back to active staff profile below.
+              try {
+                const adminSnap = await getDoc(doc(db, 'admins', user.uid));
+                adminGranted = adminSnap.exists();
+              } catch {
+                adminGranted = false;
+              }
+            }
+          } else {
+            try {
+              const adminSnap = await getDoc(doc(db, 'admins', user.uid));
+              adminGranted = adminSnap.exists();
+            } catch {
+              adminGranted = false;
+            }
+          }
+
+          const userRef = doc(db, 'users', user.uid);
+          const userSnap = await getDoc(userRef);
+          if (!userSnap.exists()) {
+            const buildProfileDoc = (roleName: 'admin' | 'karyawan'): Record<string, unknown> => {
+              const docObj: Record<string, unknown> = {
+                uid: user.uid,
+                displayName: (
+                  user.displayName ||
+                  user.email?.split('@')[0] ||
+                  'Pegawai TIKI'
+                ).slice(0, 100),
+                role: roleName,
+                branch: 'Agen Utama Kota Palu',
+                department: roleName === 'admin' ? 'Keuangan & Akuntansi' : 'Operasional Cabang',
+                isActive: true,
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              };
+              if (user.photoURL && user.photoURL.length <= 500) {
+                docObj.avatarUrl = user.photoURL;
+              }
+              return docObj;
+            };
+            try {
+              await setDoc(userRef, buildProfileDoc(adminGranted ? 'admin' : 'karyawan'));
+            } catch (profileErr) {
+              // If live rules reject role:'admin' (not yet bootstrap admin in live rules), retry as active staff
+              if (adminGranted) {
+                await setDoc(userRef, buildProfileDoc('karyawan'));
+                adminGranted = false;
+              } else {
+                throw profileErr;
+              }
+            }
+          } else {
+            const data = userSnap.data() as { isActive?: boolean; role?: string };
+            if (data.isActive === false && !adminGranted) {
+              const msg =
+                'Akses Cloud Firestore untuk akun Google ini sedang dinonaktifkan oleh Admin. Hubungi Direktur/Admin.';
+              setIsFirestoreAdmin(false);
+              setFirestoreProfileReady(false);
+              setFirestoreProfileError(msg);
+              return { ready: false, isAdmin: false, error: msg };
+            }
+          }
+
+          try {
+            const privRef = doc(db, 'users', user.uid, 'private', 'info');
+            const privSnap = await getDoc(privRef);
+            if (!privSnap.exists() && user.email) {
+              await setDoc(privRef, {
+                uid: user.uid,
+                email: user.email.slice(0, 160),
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              });
+            }
+          } catch {
+            // Non-fatal PII mirror; does not block transactions
+          }
+
+          setIsFirestoreAdmin(adminGranted);
+          setFirestoreProfileReady(true);
+          setFirestoreProfileError(null);
+          return { ready: true, isAdmin: adminGranted };
+        } catch (err) {
+          const raw = err instanceof Error ? err.message : String(err);
+          lastError = raw.toLowerCase().includes('permission')
+            ? `Izin Cloud Firestore untuk ${user.email || 'akun Google ini'} belum aktif. Pastikan Firestore Rules terbaru sudah dipublikasikan.`
+            : `Gagal menyiapkan profil Cloud Firestore (${raw}).`;
+          setIsFirestoreAdmin(adminGranted);
+          setFirestoreProfileReady(false);
+          setFirestoreProfileError(lastError);
+          return { ready: false, isAdmin: adminGranted, error: lastError };
+        } finally {
+          if (provisioningRef.current?.uid === user.uid) {
+            provisioningRef.current = null;
+          }
         }
-        await ensureDefaultMenusForAdmin(user.uid);
-      }
+      })();
 
-      const userRef = doc(db, 'users', user.uid);
-      const userSnap = await getDoc(userRef);
-      if (!userSnap.exists()) {
-        const newProfile: Record<string, unknown> = {
-          uid: user.uid,
-          displayName: (user.displayName || user.email?.split('@')[0] || 'Pegawai TIKI').slice(0, 100),
-          role: isBootstrap ? 'admin' : 'karyawan',
-          branch: 'Agen Utama Kota Palu',
-          department: isBootstrap ? 'Keuangan & Akuntansi' : 'Operasional Cabang',
-          isActive: true,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        };
-        if (user.photoURL && user.photoURL.length <= 500) {
-          newProfile.avatarUrl = user.photoURL;
-        }
-        await setDoc(userRef, newProfile);
-      }
+      provisioningRef.current = { uid: user.uid, promise: task };
+      return task;
+    },
+    []
+  );
 
-      const privRef = doc(db, 'users', user.uid, 'private', 'info');
-      const privSnap = await getDoc(privRef);
-      if (!privSnap.exists() && user.email) {
-        await setDoc(privRef, {
-          uid: user.uid,
-          email: user.email.slice(0, 160),
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      }
-    } catch {
-      // Non-fatal; rules may restrict non-admin reads during bootstrap
+  const ensureFirebaseProfileReady = useCallback(async () => {
+    const activeUser = auth.currentUser;
+    if (!activeUser || !activeUser.emailVerified) {
+      return {
+        ready: false,
+        isAdmin: false,
+        error: 'Akun Google terverifikasi belum terhubung.',
+      };
     }
-  }, []);
+    return provisionFirebaseProfile(activeUser);
+  }, [provisionFirebaseProfile]);
 
   const signOutUser = useCallback(async (reason?: string) => {
     setAuthError(null);
@@ -372,13 +487,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setGoogleAutoLinkStatus('linked');
         setGoogleAutoLinkMessage(null);
       } else {
+        setIsFirestoreAdmin(false);
+        setFirestoreProfileReady(false);
+        setFirestoreProfileError(null);
         setGoogleAutoLinkStatus((prev) => (prev === 'linked' ? 'idle' : prev));
       }
     });
     return () => unsub();
   }, []);
 
-  // Only provision active Firestore staff profile after the user is authenticated and approved in the app
+  // Provision active Firestore staff profile as soon as a verified Google user is signed in & app session is approved
   useEffect(() => {
     if (
       firebaseUser &&
@@ -386,7 +504,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       sessionUser &&
       sessionUser.status === 'approved'
     ) {
+      setFirestoreProfileReady(false);
+      setFirestoreProfileError(null);
       void provisionFirebaseProfile(firebaseUser);
+    } else if (!firebaseUser || !firebaseUser.emailVerified) {
+      setIsFirestoreAdmin(false);
+      setFirestoreProfileReady(false);
+      setFirestoreProfileError(null);
     }
   }, [firebaseUser, sessionUser?.id, sessionUser?.status, provisionFirebaseProfile]);
 
@@ -766,6 +890,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return { ok: false, error: msg, code: 'SWITCH_USER_MISMATCH' };
       }
       await provisionFirebaseProfile(user);
+      void syncCloudAccountToFirestore(data.user, { syncAvatar: Boolean(data.user.avatarUrl) }).catch(() => {});
       const now = Date.now();
       setStoredLastActive(now);
       lastHeartbeatRef.current = now;
@@ -828,6 +953,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       });
       const data = (await resp.json()) as {
         ok?: boolean;
+        cloudAdminMissing?: boolean;
         restoredCount?: number;
         updatedCount?: number;
         accounts?: AppSessionUser[];
@@ -845,6 +971,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
       if (typeof data.pendingCount === 'number') {
         setPendingCount(data.pendingCount);
+      }
+      if (data.cloudAdminMissing) {
+        const activeAcc = sessionUserRef.current;
+        if (activeAcc) {
+          await syncCloudAccountToFirestore(activeAcc, {
+            syncAvatar: Boolean(activeAcc.avatarUrl),
+          }).catch(() => {});
+        }
+        setCloudSyncVersion((v) => v + 1);
+        return {
+          ok: true,
+          cloudAdminMissing: true,
+          restoredCount: 0,
+          updatedCount: 0,
+          pushedCount: activeAcc ? 1 : 0,
+        };
       }
       const list = Array.isArray(data.accounts) ? data.accounts : [];
       let pushedCount = 0;
@@ -987,7 +1129,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return { ok: false, account: data.account, error: msg };
       }
       if (data.account && auth.currentUser?.emailVerified) {
-        void syncCloudAccountToFirestore(data.account, { syncAvatar: false });
+        await provisionFirebaseProfile(auth.currentUser).catch(() => {});
+        await syncCloudAccountToFirestore(data.account, { syncAvatar: false }).catch(() => {});
       }
       return {
         ok: true,
@@ -1100,16 +1243,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         let reconciled:
           | { restoredCount: number; updatedCount: number; pushedCount: number }
           | undefined;
+        let cloudAdminMissing = false;
         let reconcileErr: string | undefined;
 
         if (options?.reconcileAccounts !== false && isMgr) {
           const rec = await reconcileAccountsFromCloud();
           if (rec.ok) {
-            reconciled = {
-              restoredCount: rec.restoredCount,
-              updatedCount: rec.updatedCount,
-              pushedCount: rec.pushedCount,
-            };
+            cloudAdminMissing = Boolean(rec.cloudAdminMissing);
+            if (!rec.cloudAdminMissing) {
+              reconciled = {
+                restoredCount: rec.restoredCount,
+                updatedCount: rec.updatedCount,
+                pushedCount: rec.pushedCount,
+              };
+            }
           } else {
             reconcileErr = rec.error;
           }
@@ -1137,6 +1284,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           email: user.email || undefined,
           gmailLinked,
           gmailMessage,
+          cloudAdminMissing,
           reconciled,
         };
       } catch (err) {
@@ -1422,9 +1570,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (
         route === 'daily' ||
         route === 'corporate' ||
+        route === 'cod' ||
+        route === 'brankas' ||
         route === 'utang' ||
         route === 'settings' ||
-        route === 'guide'
+        route === 'guide' ||
+        route === 'trash'
       ) {
         return true;
       }
@@ -1719,10 +1870,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         firebaseUser,
         firebaseReady,
         firebaseLinked,
+        isFirestoreAdmin,
+        firestoreProfileReady,
+        firestoreProfileError,
         cloudSyncVersion,
         cloudSyncBusy,
         googleAutoLinkStatus,
         googleAutoLinkMessage,
+        ensureFirebaseProfileReady,
         loginWithCredentials,
         loginWithGoogle,
         reconcileAccountsFromCloud,

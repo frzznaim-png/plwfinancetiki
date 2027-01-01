@@ -226,6 +226,7 @@ export function CodView({
     let total = 0;
     let paid = 0;
     let unpaid = 0;
+    let paidCount = 0;
     let tunaiPaid = 0;
     let nonTunaiPaid = 0;
     let latestTx: FinancialTransaction | null = null;
@@ -234,6 +235,7 @@ export function CodView({
       total += tx.amount;
       if (tx.status === 'terverifikasi') {
         paid += tx.amount;
+        paidCount += 1;
         if (tx.paymentMethod === 'Transfer Bank' || tx.paymentMethod === 'QRIS' || tx.paymentMethod === 'Giro / Cek') {
           nonTunaiPaid += tx.amount;
         } else {
@@ -248,16 +250,27 @@ export function CodView({
         latestTx = tx;
       }
     }
+    let carryUnpaid = 0;
+    let carryUnpaidCount = 0;
+    for (const tx of transactions) {
+      if (tx.year <= selectedYear && isCodTransaction(tx) && tx.status !== 'terverifikasi') {
+        carryUnpaid += tx.amount;
+        carryUnpaidCount += 1;
+      }
+    }
     return {
       total,
       paid,
+      paidCount,
       unpaid,
+      carryUnpaid,
+      carryUnpaidCount,
       tunaiPaid,
       nonTunaiPaid,
       count: yearCodTxs.length,
       latestTx,
     };
-  }, [yearCodTxs]);
+  }, [yearCodTxs, transactions, selectedYear]);
 
   const handleAddCod = async () => {
     const cleanDest = newDestination.trim().toUpperCase();
@@ -305,10 +318,13 @@ export function CodView({
       showNotice('Pengiriman COD disimpan sebagai Piutang (tidak masuk saldo sampai Lunas).');
     } catch (err) {
       const detail = err instanceof Error ? err.message : '';
+      const lower = detail.toLowerCase();
       setErrorMsg(
-        detail.toLowerCase().includes('permission')
-          ? 'Izin Cloud Firestore menolak penyimpanan COD. Pastikan akun terhubung & Rules terbaru aktif.'
-          : 'Gagal menyimpan pengiriman COD. Periksa koneksi Anda.'
+        lower.includes('permission')
+          ? 'Izin Cloud Firestore menolak penyimpanan COD. Pastikan akun Google sudah aktif & Firestore Rules terbaru sudah di-Publish di Firebase Console.'
+          : detail && !detail.startsWith('{')
+            ? detail
+            : 'Gagal menyimpan pengiriman COD. Periksa koneksi Anda.'
       );
     } finally {
       setAddingNew(false);
@@ -668,50 +684,31 @@ export function CodView({
           </div>
         )}
 
-        {/* 3 Compact KPI Cards */}
-        {viewMode === 'daily' ? (
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-            <KpiCard
-              tone="teal"
-              label="Piutang COD (Hari Ini)"
-              value={formatRupiah(dailyTotals.unpaid)}
-              sub={`${dailyTotals.count} paket · terpisah dari saldo`}
-            />
-            <KpiCard
-              tone="red"
-              label="Total Biaya COD (Hari Ini)"
-              value={formatRupiah(dailyTotals.total)}
-              sub="Belum masuk saldo sebelum dibayar"
-            />
-            <KpiCard
-              tone="navy"
-              label={`Piutang COD Tahun ${selectedYear}`}
-              value={formatRupiah(yearSummary.unpaid)}
-              sub={`${yearSummary.count} paket belum lunas`}
-            />
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-            <KpiCard
-              tone="teal"
-              label="Total Biaya COD"
-              value={formatRupiah(filteredTotal)}
-              sub={`${filteredRows.length} paket pada filter aktif`}
-            />
-            <KpiCard
-              tone="red"
-              label="Piutang COD (Belum Lunas)"
-              value={formatRupiah(filteredUnpaid)}
-              sub="Terpisah dari saldo"
-            />
-            <KpiCard
-              tone="indigo"
-              label={`Cashflow COD ${selectedYear}`}
-              value={formatRupiah(yearSummary.paid)}
-              sub={`Tunai: ${formatRupiah(yearSummary.tunaiPaid)} · Non-Tunai: ${formatRupiah(yearSummary.nonTunaiPaid)}`}
-            />
-          </div>
-        )}
+        {/* 3 Clean KPI Cards (cumulative unpaid piutang COD carried over across years) */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+          <KpiCard
+            tone="teal"
+            label="Piutang COD Belum Dibayar"
+            value={formatRupiah(yearSummary.carryUnpaid)}
+            sub={
+              yearSummary.carryUnpaidCount > 0
+                ? `${yearSummary.carryUnpaidCount} paket belum lunas`
+                : undefined
+            }
+          />
+          <KpiCard
+            tone="blue"
+            label={`Total COD (${selectedYear})`}
+            value={formatRupiah(yearSummary.total)}
+            sub={`${yearSummary.count} paket`}
+          />
+          <KpiCard
+            tone="emerald"
+            label={`Sudah Dibayar (${selectedYear})`}
+            value={formatRupiah(yearSummary.paid)}
+            sub={`${yearSummary.paidCount} paket lunas`}
+          />
+        </div>
 
         {/* View Mode & Filter Toolbar */}
         <div className="bg-white border border-slate-200 rounded-xl p-3 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5 no-print">
@@ -807,7 +804,7 @@ export function CodView({
                     const d = drafts[tx.id] || toDraft(tx);
                     const isPaid = tx.status === 'terverifikasi';
                     const canEdit = isAdmin || !isPaid;
-                    const canDelete = isAdmin || (!isPaid && tx.createdBy === currentUserId);
+                    const canDelete = true;
                     const rowTotal = parseDigits(d.codFee);
 
                     return (
@@ -880,18 +877,29 @@ export function CodView({
                         </td>
                         <td className="px-2 py-1.5 border-r border-slate-100">
                           {canEdit ? (
-                            <input
-                              type="text"
-                              inputMode="numeric"
-                              value={formatInputDigits(d.codFee)}
-                              onChange={(e) => updateDraft(tx.id, { codFee: e.target.value })}
-                              onBlur={() => void commitRow(tx)}
-                              onKeyDown={(e) => onEnterKey(e, () => void commitRow(tx))}
-                              placeholder="0"
-                              className={`w-full px-1.5 py-1 text-[11.5px] font-mono font-bold text-right bg-transparent border border-transparent hover:border-slate-300 focus:border-teal-600 focus:bg-white rounded focus:outline-none tabular-nums ${
-                                isPaid ? 'text-emerald-700' : 'text-teal-700'
-                              }`}
-                            />
+                            <div className="flex items-center px-1.5 rounded border border-transparent hover:border-slate-300 focus-within:border-teal-600 focus-within:bg-white">
+                              {parseDigits(d.codFee) > 0 && (
+                                <span
+                                  className={`font-mono text-[11px] font-bold shrink-0 select-none ${
+                                    isPaid ? 'text-emerald-700' : 'text-teal-700'
+                                  }`}
+                                >
+                                  Rp
+                                </span>
+                              )}
+                              <input
+                                type="text"
+                                inputMode="numeric"
+                                value={formatInputDigits(d.codFee)}
+                                onChange={(e) => updateDraft(tx.id, { codFee: e.target.value })}
+                                onBlur={() => void commitRow(tx)}
+                                onKeyDown={(e) => onEnterKey(e, () => void commitRow(tx))}
+                                placeholder="0"
+                                className={`w-full min-w-0 pl-1 py-1 text-[11.5px] font-mono font-bold text-right bg-transparent focus:outline-none tabular-nums ${
+                                  isPaid ? 'text-emerald-700' : 'text-teal-700'
+                                }`}
+                              />
+                            </div>
                           ) : (
                             <div
                               className={`text-[11.5px] font-bold ${
@@ -946,7 +954,14 @@ export function CodView({
                       <input
                         type="text"
                         value={newDestination}
-                        onChange={(e) => setNewDestination(e.target.value)}
+                        onChange={(e) => {
+                          const next = e.target.value;
+                          setNewDestination(next);
+                          if (!next.trim()) {
+                            setNewCodFee('');
+                            setNewNotes('');
+                          }
+                        }}
                         onKeyDown={(e) => onEnterKey(e, () => void handleAddCod())}
                         placeholder="Tujuan pengiriman (contoh: POSO) *"
                         className="w-full px-2.5 py-1 rounded border border-teal-200 bg-white text-[11.5px] font-semibold focus:outline-none focus:border-teal-600"
@@ -954,9 +969,18 @@ export function CodView({
                       <input
                         type="text"
                         value={newNotes}
+                        disabled={!newDestination.trim() || parseDigits(newCodFee) <= 0}
+                        title={
+                          !newDestination.trim()
+                            ? 'Isi tujuan pengiriman terlebih dahulu'
+                            : parseDigits(newCodFee) <= 0
+                              ? 'Isi biaya COD terlebih dahulu'
+                              : undefined
+                        }
                         onChange={(e) => setNewNotes(e.target.value)}
+                        onKeyDown={(e) => onEnterKey(e, () => void handleAddCod())}
                         placeholder="Catatan opsional"
-                        className="w-full px-2.5 py-0.5 rounded border border-slate-200 bg-white text-[10.5px] focus:outline-none focus:border-teal-500"
+                        className="w-full px-2.5 py-0.5 rounded border border-slate-200 bg-white text-[10.5px] focus:outline-none focus:border-teal-500 disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
                       />
                     </td>
                     <td className="px-2 py-2 border-r border-slate-200">
@@ -973,15 +997,33 @@ export function CodView({
                       {formatSlashShort(selectedDate)}
                     </td>
                     <td className="px-2 py-2 border-r border-slate-200">
-                      <input
-                        type="text"
-                        inputMode="numeric"
-                        value={formatInputDigits(newCodFee)}
-                        onChange={(e) => setNewCodFee(e.target.value)}
-                        onKeyDown={(e) => onEnterKey(e, () => void handleAddCod())}
-                        placeholder="Biaya COD *"
-                        className="w-full px-2 py-1 rounded border border-teal-200 bg-white text-[11.5px] font-mono font-bold text-right tabular-nums text-teal-800 focus:outline-none focus:border-teal-600"
-                      />
+                      <div
+                        className={`flex items-center px-2 py-1 rounded border ${
+                          !newDestination.trim()
+                            ? 'border-slate-200 bg-slate-100'
+                            : 'border-teal-200 bg-white focus-within:border-teal-600'
+                        }`}
+                      >
+                        {parseDigits(newCodFee) > 0 && (
+                          <span className="font-mono text-[11px] font-bold text-teal-800 shrink-0 select-none">
+                            Rp
+                          </span>
+                        )}
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          disabled={!newDestination.trim()}
+                          title={!newDestination.trim() ? 'Isi tujuan pengiriman terlebih dahulu' : undefined}
+                          value={formatInputDigits(newCodFee)}
+                          onChange={(e) => {
+                            setNewCodFee(e.target.value);
+                            if (parseDigits(e.target.value) <= 0) setNewNotes('');
+                          }}
+                          onKeyDown={(e) => onEnterKey(e, () => void handleAddCod())}
+                          placeholder="Biaya COD *"
+                          className="w-full min-w-0 pl-1 text-[11.5px] font-mono font-bold text-right tabular-nums text-teal-800 bg-transparent focus:outline-none disabled:text-slate-400 disabled:cursor-not-allowed"
+                        />
+                      </div>
                     </td>
                     <td className="px-2.5 py-2 border-r border-slate-200 text-[10.5px] text-teal-700 font-semibold">
                       Bayar di Tujuan

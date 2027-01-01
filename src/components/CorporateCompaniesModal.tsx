@@ -402,21 +402,19 @@ export function CorporateCompaniesModal({
                             >
                               <Pencil className="w-3.5 h-3.5" />
                             </button>
-                            {isAdmin && (
-                              <button
-                                type="button"
-                                disabled={deletingId === c.id}
-                                onClick={() => void handleDelete(c)}
-                                title="Hapus perusahaan"
-                                className="p-1.5 rounded-md text-slate-400 hover:bg-red-50 hover:text-red-600 disabled:opacity-50 cursor-pointer"
-                              >
-                                {deletingId === c.id ? (
-                                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                                ) : (
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                )}
-                              </button>
-                            )}
+                            <button
+                              type="button"
+                              disabled={deletingId === c.id}
+                              onClick={() => void handleDelete(c)}
+                              title="Hapus perusahaan"
+                              className="p-1.5 rounded-md text-slate-400 hover:bg-red-50 hover:text-red-600 disabled:opacity-50 cursor-pointer"
+                            >
+                              {deletingId === c.id ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <Trash2 className="w-3.5 h-3.5" />
+                              )}
+                            </button>
                           </div>
                         </td>
                       </tr>
