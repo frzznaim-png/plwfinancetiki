@@ -9,7 +9,7 @@ export interface Theme3dAsset {
   welcomeClass?: string;
 }
 
-const P = (slug: string) => `/assets/theme3d/theme3d_${slug}.png?v=3`;
+const P = (slug: string) => `/assets/theme3d/theme3d_${slug}.png?v=4`;
 
 /** Complete studio library of 28 TRUE transparent 3D PNG stickers (zero black boxes!) */
 export const STICKER_3D = {

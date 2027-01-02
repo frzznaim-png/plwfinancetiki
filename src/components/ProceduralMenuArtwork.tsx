@@ -698,35 +698,54 @@ export function ProceduralMenuArtwork({
   );
 }
 
+export type BackdropKind =
+  | 'bunting-festoon'
+  | 'sunburst-rays'
+  | 'arch-wireframe'
+  | 'dotted-constellation'
+  | 'diagonal-sash'
+  | 'express-tracks'
+  | 'scallop-canopy'
+  | 'diamond-lattice'
+  | 'layered-waves'
+  | 'spotlight-beams'
+  | 'blueprint-grid'
+  | 'open-book-gutter'
+  | 'chevron-confetti'
+  | 'floating-petals-sky';
+
 /**
- * Generates a unique, non-repeating celebratory background surface texture
- * keyed strictly by (route + sceneId) so switching menus inside ANY theme
- * visibly transforms the entire banner atmosphere!
+ * Generates one of 14 distinct celebratory background surface textures
+ * selected dynamically by (sceneId × route) hash — NEVER locked 1-to-1 to a menu!
  */
-export function RouteBackdropTexture({
+export function DynamicBackdropTexture({
   theme,
   sceneId,
   route,
+  kind,
 }: {
   theme: HolidayTheme;
   sceneId: WelcomeSceneId;
   route: HolidayRouteKey;
+  kind: BackdropKind;
 }) {
   const { primary, secondary, light } = theme.palette;
-  const seed = hashSeed(`bg:${sceneId}:${route}`);
+  const seed = hashSeed(`bg:${sceneId}:${route}:${kind}`);
   const uid = `bg_${seed.toString(36)}`;
 
-  switch (route) {
-    case 'dashboard':
+  switch (kind) {
+    case 'bunting-festoon':
       return (
         <svg viewBox="0 0 1200 160" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 w-full h-full opacity-55" aria-hidden="true">
-          <path d="M0 10 Q300 42 600 14 T1200 10" fill="none" stroke={light} strokeWidth="1.4" opacity="0.55" />
-          {[60, 180, 300, 420, 540, 660, 780, 900, 1020, 1140].map((cx, i) => (
-            <polygon key={cx} points={`${cx},18 ${cx + 26},18 ${cx + 13},36`} fill={i % 2 === 0 ? '#FFFFFF' : primary} opacity="0.72" />
+          {/* Delicate edge-margin garland — leaves right/center hero peak clean! */}
+          <path d="M0 6 Q200 22 400 8" fill="none" stroke={light} strokeWidth="1.2" opacity="0.65" />
+          {[36, 98, 160, 222, 284, 346].map((cx, i) => (
+            <polygon key={cx} points={`${cx},9 ${cx + 22},9 ${cx + 11},21`} fill={i % 2 === 0 ? '#FFFFFF' : primary} opacity="0.72" />
           ))}
+          <path d="M0 154 Q600 142 1200 154" fill="none" stroke={light} strokeWidth="1" opacity="0.35" />
         </svg>
       );
-    case 'daily':
+    case 'sunburst-rays':
       return (
         <svg viewBox="0 0 1200 160" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 w-full h-full opacity-22" aria-hidden="true">
           <g transform="translate(220 -20)">
@@ -736,19 +755,19 @@ export function RouteBackdropTexture({
           </g>
         </svg>
       );
-    case 'brankas':
+    case 'arch-wireframe':
       return (
         <svg viewBox="0 0 1200 160" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 w-full h-full opacity-35" aria-hidden="true">
           <path d="M90 160 V82 Q600 -36 1110 82 V160" fill="none" stroke={light} strokeWidth="2.2" />
           <path d="M135 160 V94 Q600 -10 1065 94 V160" fill="none" stroke="#FFFFFF" strokeWidth="1" strokeDasharray="8 8" />
           {[120, 320, 600, 880, 1080].map((x) => (
-            <circle key={x} cx={x} cy="16" r="3" fill={light} className="holiday-twinkle" />
+            <circle key={x} cx={x} cy="16" r="2.6" fill={light} className="holiday-twinkle" />
           ))}
         </svg>
       );
-    case 'utang':
+    case 'dotted-constellation':
       return (
-        <svg viewBox="0 0 1200 160" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 w-full h-full opacity-18" aria-hidden="true">
+        <svg viewBox="0 0 1200 160" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 w-full h-full opacity-20" aria-hidden="true">
           <defs>
             <pattern id={`${uid}_dots`} width="28" height="28" patternUnits="userSpaceOnUse">
               <circle cx="4" cy="4" r="1.6" fill={light} />
@@ -758,61 +777,61 @@ export function RouteBackdropTexture({
           <rect width="1200" height="160" fill={`url(#${uid}_dots)`} />
         </svg>
       );
-    case 'corporate':
+    case 'diagonal-sash':
       return (
-        <svg viewBox="0 0 1200 160" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 w-full h-full opacity-24" aria-hidden="true">
-          <polygon points="780,0 1200,0 1200,160 680,160" fill="#FFFFFF" opacity="0.24" />
-          <polygon points="840,0 870,0 770,160 740,160" fill={primary} opacity="0.65" />
+        <svg viewBox="0 0 1200 160" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 w-full h-full opacity-26" aria-hidden="true">
+          <polygon points="780,0 1200,0 1200,160 680,160" fill="#FFFFFF" opacity="0.22" />
+          <polygon points="840,0 870,0 770,160 740,160" fill={primary} opacity="0.6" />
           <line x1="0" y1="22" x2="720" y2="22" stroke={light} strokeWidth="1" opacity="0.5" />
         </svg>
       );
-    case 'cod':
+    case 'express-tracks':
       return (
         <svg viewBox="0 0 1200 160" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 w-full h-full opacity-28" aria-hidden="true">
-          {[32, 64, 96, 128].map((y, i) => (
+          {[36, 72, 108, 136].map((y, i) => (
             <path key={y} d={`M0 ${y} H${880 - i * 40}`} stroke={i % 2 === 0 ? light : '#FFFFFF'} strokeWidth={i === 3 ? 2.4 : 1.1} strokeDasharray={i === 3 ? '16 10' : '6 14'} />
           ))}
           {[140, 220, 300, 380].map((x) => (
-            <polyline key={x} points={`${x},118 ${x + 12},128 ${x},138`} fill="none" stroke={primary} strokeWidth="2.5" opacity="0.7" />
+            <polyline key={x} points={`${x},126 ${x + 12},136 ${x},146`} fill="none" stroke={primary} strokeWidth="2.4" opacity="0.7" />
           ))}
         </svg>
       );
-    case 'sub_agen':
+    case 'scallop-canopy':
       return (
         <svg viewBox="0 0 1200 160" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 w-full h-full opacity-26" aria-hidden="true">
           {Array.from({ length: 16 }).map((_, i) => (
-            <circle key={i} cx={37.5 + i * 75} cy="0" r="36" fill="none" stroke={i % 2 === 0 ? light : '#FFFFFF'} strokeWidth="1.6" />
+            <circle key={i} cx={37.5 + i * 75} cy="0" r="34" fill="none" stroke={i % 2 === 0 ? light : '#FFFFFF'} strokeWidth="1.5" />
           ))}
-          <path d="M0 144 Q300 122 600 144 T1200 144" fill="none" stroke={light} strokeWidth="1.6" />
+          <path d="M0 144 Q300 124 600 144 T1200 144" fill="none" stroke={light} strokeWidth="1.5" />
         </svg>
       );
-    case 'khusus':
+    case 'diamond-lattice':
       return (
         <svg viewBox="0 0 1200 160" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 w-full h-full opacity-35" aria-hidden="true">
           <defs>
             <pattern id={`${uid}_dia`} width="36" height="36" patternUnits="userSpaceOnUse">
-              <path d="M18 0 L36 18 L18 36 L0 18 Z" fill="none" stroke={light} strokeWidth="0.9" opacity="0.35" />
+              <path d="M18 0 L36 18 L18 36 L0 18 Z" fill="none" stroke={light} strokeWidth="0.9" opacity="0.38" />
             </pattern>
           </defs>
           <rect width="1200" height="160" fill={`url(#${uid}_dia)`} />
         </svg>
       );
-    case 'monthly':
+    case 'layered-waves':
       return (
-        <svg viewBox="0 0 1200 160" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 w-full h-full opacity-32" aria-hidden="true">
-          <path d="M0 122 Q240 86 520 124 T1020 108 Q1120 100 1200 116 V160 H0 Z" fill={secondary} opacity="0.35" />
-          <path d="M0 138 Q320 116 680 138 T1200 130 V160 H0 Z" fill="#FFFFFF" opacity="0.2" />
+        <svg viewBox="0 0 1200 160" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 w-full h-full opacity-34" aria-hidden="true">
+          <path d="M0 118 Q240 82 520 122 T1020 104 Q1120 96 1200 114 V160 H0 Z" fill={secondary} opacity="0.35" />
+          <path d="M0 136 Q320 114 680 136 T1200 128 V160 H0 Z" fill="#FFFFFF" opacity="0.22" />
         </svg>
       );
-    case 'annual':
+    case 'spotlight-beams':
       return (
-        <svg viewBox="0 0 1200 160" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 w-full h-full opacity-28" aria-hidden="true">
+        <svg viewBox="0 0 1200 160" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 w-full h-full opacity-26" aria-hidden="true">
           <polygon points="80,0 440,160 220,160" fill={light} opacity="0.45" />
           <polygon points="1120,0 760,160 980,160" fill={light} opacity="0.45" />
-          <path d="M0 12 Q600 44 1200 12" fill="none" stroke={light} strokeWidth="1.4" strokeDasharray="6 8" />
+          <path d="M0 12 Q600 44 1200 12" fill="none" stroke={light} strokeWidth="1.2" strokeDasharray="6 8" />
         </svg>
       );
-    case 'settings':
+    case 'blueprint-grid':
       return (
         <svg viewBox="0 0 1200 160" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 w-full h-full opacity-18" aria-hidden="true">
           <defs>
@@ -823,23 +842,62 @@ export function RouteBackdropTexture({
           <rect width="1200" height="160" fill={`url(#${uid}_grid)`} />
         </svg>
       );
-    case 'guide':
+    case 'open-book-gutter':
       return (
         <svg viewBox="0 0 1200 160" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 w-full h-full opacity-24" aria-hidden="true">
           <path d="M600 0 V160" stroke="#FFFFFF" strokeWidth="1.8" strokeDasharray="6 6" />
-          <path d="M0 126 Q300 144 600 126 Q900 144 1200 126" fill="none" stroke={light} strokeWidth="1.8" />
+          <path d="M0 128 Q300 144 600 128 Q900 144 1200 128" fill="none" stroke={light} strokeWidth="1.8" />
         </svg>
       );
-    case 'trash':
+    case 'chevron-confetti':
       return (
-        <svg viewBox="0 0 1200 160" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 w-full h-full opacity-20" aria-hidden="true">
+        <svg viewBox="0 0 1200 160" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 w-full h-full opacity-28" aria-hidden="true">
           <defs>
-            <pattern id={`${uid}_stripe`} width="20" height="20" patternUnits="userSpaceOnUse" patternTransform="rotate(35)">
-              <line x1="0" y1="0" x2="0" y2="20" stroke="#FFFFFF" strokeWidth="2" />
+            <pattern id={`${uid}_chev`} width="48" height="32" patternUnits="userSpaceOnUse">
+              <polyline points="0,24 24,8 48,24" fill="none" stroke={light} strokeWidth="1.2" opacity="0.45" />
             </pattern>
           </defs>
-          <rect x="920" y="0" width="280" height="160" fill={`url(#${uid}_stripe)`} />
+          <rect width="1200" height="160" fill={`url(#${uid}_chev)`} />
+        </svg>
+      );
+    case 'floating-petals-sky':
+    default:
+      return (
+        <svg viewBox="0 0 1200 160" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 w-full h-full opacity-30" aria-hidden="true">
+          {[60, 140, 260, 410, 580, 740, 890, 1040, 1140].map((x, i) => (
+            <ellipse key={x} cx={x} cy={22 + (i % 4) * 32} rx="8" ry="4" fill={i % 2 === 0 ? light : '#FFFFFF'} opacity="0.45" transform={`rotate(${i * 27 - 30} ${x} ${22 + (i % 4) * 32})`} />
+          ))}
         </svg>
       );
   }
 }
+
+export function RouteBackdropTexture({
+  theme,
+  sceneId,
+  route,
+}: {
+  theme: HolidayTheme;
+  sceneId: WelcomeSceneId;
+  route: HolidayRouteKey;
+}) {
+  const kinds: BackdropKind[] = [
+    'bunting-festoon',
+    'sunburst-rays',
+    'arch-wireframe',
+    'dotted-constellation',
+    'diagonal-sash',
+    'express-tracks',
+    'scallop-canopy',
+    'diamond-lattice',
+    'layered-waves',
+    'spotlight-beams',
+    'blueprint-grid',
+    'open-book-gutter',
+    'chevron-confetti',
+    'floating-petals-sky',
+  ];
+  const idx = hashSeed(`bk:${sceneId}:${route}`) % kinds.length;
+  return <DynamicBackdropTexture theme={theme} sceneId={sceneId} route={route} kind={kinds[idx]} />;
+}
+
