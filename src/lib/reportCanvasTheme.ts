@@ -919,10 +919,24 @@ export async function loadReportAssets(palette: ReportCanvasPalette): Promise<{
 }> {
   const load = (src: string) =>
     new Promise<HTMLImageElement | null>((resolve) => {
+      if (!src) {
+        resolve(null);
+        return;
+      }
       const img = new Image();
-      img.crossOrigin = 'anonymous';
-      img.onload = () => resolve(img);
-      img.onerror = () => resolve(null);
+      const isExternal = /^https?:\/\//i.test(src) && !src.startsWith(window.location.origin);
+      if (isExternal) {
+        img.crossOrigin = 'anonymous';
+      }
+      const timer = window.setTimeout(() => resolve(null), 6000);
+      img.onload = () => {
+        window.clearTimeout(timer);
+        resolve(img);
+      };
+      img.onerror = () => {
+        window.clearTimeout(timer);
+        resolve(null);
+      };
       img.src = src;
     });
 
@@ -940,19 +954,21 @@ export async function loadReportAssets(palette: ReportCanvasPalette): Promise<{
 /**
  * Creates a crisp high-DPI canvas backing store so exported JPGs stay razor-sharp
  * even when zoomed in on phones or desktops, while safely staying within browser
- * max-canvas-pixel limits for very tall reports.
+ * max-canvas-pixel limits (especially Safari, mobile, and sandboxed iframes).
  */
 export function createHdCanvas(
   logicalWidth: number,
   logicalHeight: number,
   targetScale = 2
 ): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D; scale: number } {
-  const MAX_PIXELS = 42_000_000;
-  const maxSafeScale = Math.sqrt(MAX_PIXELS / Math.max(1, logicalWidth * logicalHeight));
-  const scale = Math.max(1, Math.min(targetScale, maxSafeScale));
+  const MAX_PIXELS = 16_000_000;
+  const MAX_DIM = 14_000;
+  const maxByPixels = Math.sqrt(MAX_PIXELS / Math.max(1, logicalWidth * logicalHeight));
+  const maxByDim = Math.min(MAX_DIM / Math.max(1, logicalWidth), MAX_DIM / Math.max(1, logicalHeight));
+  const scale = Math.max(0.75, Math.min(targetScale, maxByPixels, maxByDim));
   const canvas = document.createElement('canvas');
-  canvas.width = Math.round(logicalWidth * scale);
-  canvas.height = Math.round(logicalHeight * scale);
+  canvas.width = Math.max(1, Math.round(logicalWidth * scale));
+  canvas.height = Math.max(1, Math.round(logicalHeight * scale));
   const ctx = canvas.getContext('2d');
   if (!ctx) {
     throw new Error('Canvas 2D context unavailable');
@@ -962,4 +978,100 @@ export function createHdCanvas(
   ctx.imageSmoothingQuality = 'high';
   return { canvas, ctx, scale };
 }
+
+function dataUrlToBlob(dataUrl: string): Blob {
+  const [meta, b64] = dataUrl.split(',');
+  const mimeMatch = meta.match(/data:([^;]+)/);
+  const mime = mimeMatch ? mimeMatch[1] : 'image/jpeg';
+  const binary = atob(b64);
+  const len = binary.length;
+  const bytes = new Uint8Array(len);
+  for (let i = 0; i < len; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new Blob([bytes], { type: mime });
+}
+
+async function encodeCanvasJpgBlob(canvas: HTMLCanvasElement, quality: number): Promise<Blob | null> {
+  // 1. Primary path: canvas.toBlob
+  try {
+    const blob = await new Promise<Blob | null>((resolve) => {
+      try {
+        canvas.toBlob((b) => resolve(b), 'image/jpeg', quality);
+      } catch {
+        resolve(null);
+      }
+    });
+    if (blob && blob.size > 0) return blob;
+  } catch {
+    // Fall through to toDataURL
+  }
+
+  // 2. Fallback path: canvas.toDataURL (works in some browsers where toBlob returns null)
+  try {
+    const dataUrl = canvas.toDataURL('image/jpeg', Math.min(0.92, quality));
+    if (dataUrl && dataUrl.startsWith('data:image/jpeg')) {
+      const blob = dataUrlToBlob(dataUrl);
+      if (blob.size > 0) return blob;
+    }
+  } catch {
+    // Fall through to downscale retry
+  }
+
+  return null;
+}
+
+/**
+ * Bulletproof JPG encoder + downloader shared by EVERY menu in the app.
+ * Automatically retries with toDataURL and safe downscaling if a browser or
+ * mobile/iframe environment struggles with very large HD canvases.
+ */
+export async function exportCanvasToJpg(
+  canvas: HTMLCanvasElement,
+  fileName: string,
+  quality = 0.94
+): Promise<void> {
+  let blob = await encodeCanvasJpgBlob(canvas, quality);
+
+  // 3. Final fallback: downscale to guaranteed-safe dimensions & retry encoding
+  if (!blob) {
+    const safeMaxPixels = 9_500_000;
+    const safeMaxDim = 3600;
+    const curW = Math.max(1, canvas.width);
+    const curH = Math.max(1, canvas.height);
+    const ratio = Math.min(
+      1,
+      Math.sqrt(safeMaxPixels / (curW * curH)),
+      safeMaxDim / Math.max(curW, curH)
+    );
+    const scaled = document.createElement('canvas');
+    scaled.width = Math.max(1, Math.round(curW * ratio));
+    scaled.height = Math.max(1, Math.round(curH * ratio));
+    const sctx = scaled.getContext('2d');
+    if (sctx) {
+      sctx.fillStyle = '#FFFFFF';
+      sctx.fillRect(0, 0, scaled.width, scaled.height);
+      sctx.imageSmoothingEnabled = true;
+      sctx.imageSmoothingQuality = 'high';
+      sctx.drawImage(canvas, 0, 0, scaled.width, scaled.height);
+      blob = await encodeCanvasJpgBlob(scaled, 0.88);
+    }
+  }
+
+  if (!blob) {
+    throw new Error('Gagal membuat file JPG');
+  }
+
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = fileName;
+  link.rel = 'noopener';
+  link.style.display = 'none';
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+
 

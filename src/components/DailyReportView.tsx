@@ -1407,7 +1407,8 @@ export function DailyReportView({
             }
           : undefined,
       });
-    } catch {
+    } catch (err) {
+      console.error('Daily JPG export failed:', err);
       setRowError('Gagal membuat file gambar JPG laporan harian.');
     } finally {
       setExportingJpg(false);

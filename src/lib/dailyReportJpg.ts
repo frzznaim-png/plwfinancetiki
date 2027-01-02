@@ -4,6 +4,7 @@ import {
   createHdCanvas,
   drawThemedReportFooter,
   drawThemedReportHeader,
+  exportCanvasToJpg,
   loadReportAssets,
   REPORT_MONO,
   REPORT_SANS,
@@ -465,11 +466,11 @@ export async function downloadDailyReportAsJpg(
   if (brankasItems.length > 0) {
     brankasItems.forEach((it, idx) => {
       const amtStr = formatRupiah(it.amount);
-      ctx.font = `700 16px ${MONO}`;
-      const amtW = ctx.measureText(amtStr).width;
+      scratchCtx.font = `700 16px ${MONO}`;
+      const amtW = scratchCtx.measureText(amtStr).width;
       const maxLabelW = Math.max(120, brankasItemW - amtW - 38);
-      ctx.font = `600 15.5px ${SANS}`;
-      const labelLines = wrapTextFull(ctx, it.label, maxLabelW);
+      scratchCtx.font = `600 15.5px ${SANS}`;
+      const labelLines = wrapTextFull(scratchCtx, it.label, maxLabelW);
       const cellH = Math.max(42, labelLines.length * 20 + 18);
       const rIdx = Math.floor(idx / brankasCols);
       brankasRowHeights[rIdx] = Math.max(brankasRowHeights[rIdx], cellH);
@@ -1377,21 +1378,7 @@ export async function downloadDailyReportAsJpg(
 
   // Convert to JPG & trigger automatic download
   const fileName = `KEUANGAN_${formatFilenameDate(payload.dateISO)}.jpg`;
-  const blob = await new Promise<Blob | null>((resolve) =>
-    canvas.toBlob(resolve, 'image/jpeg', 0.95)
-  );
-  if (!blob) {
-    throw new Error('Gagal membuat file JPG');
-  }
-
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = fileName;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+  await exportCanvasToJpg(canvas, fileName, 0.94);
 
   return fileName;
 }

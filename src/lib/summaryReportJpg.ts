@@ -6,6 +6,7 @@ import {
   createHdCanvas,
   drawThemedReportFooter,
   drawThemedReportHeader,
+  exportCanvasToJpg,
   loadReportAssets,
   REPORT_MONO,
   REPORT_SANS,
@@ -846,21 +847,7 @@ export async function downloadSummaryReportAsJpg(
   });
 
   // Auto-download JPG
-  const blob = await new Promise<Blob | null>((resolve) =>
-    canvas.toBlob(resolve, 'image/jpeg', 0.95)
-  );
-  if (!blob) {
-    throw new Error('Gagal membuat file JPG');
-  }
-
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = payload.fileName;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+  await exportCanvasToJpg(canvas, payload.fileName, 0.94);
 
   return payload.fileName;
 }
@@ -1212,16 +1199,7 @@ export async function downloadCorporateReportAsJpg(
   });
 
   const fileName = `PENGIRIMAN_CORPORATE_${payload.year}.jpg`;
-  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.95));
-  if (!blob) throw new Error('Gagal membuat file JPG');
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = fileName;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+  await exportCanvasToJpg(canvas, fileName, 0.94);
   return fileName;
 }
 
@@ -1704,16 +1682,7 @@ export async function downloadSubAgenReportAsJpg(
     downloadedAtLabel: formatNowLocalTz(),
   });
 
-  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.95));
-  if (!blob) throw new Error('Gagal membuat file JPG');
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = payload.fileName;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+  await exportCanvasToJpg(canvas, payload.fileName, 0.94);
   return payload.fileName;
 }
 
@@ -2094,16 +2063,7 @@ export async function downloadDebtReportAsJpg(payload: DebtReportJpgPayload): Pr
     downloadedAtLabel: formatNowLocalTz(),
   });
 
-  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.95));
-  if (!blob) throw new Error('Gagal membuat file JPG');
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = payload.fileName;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+  await exportCanvasToJpg(canvas, payload.fileName, 0.94);
   return payload.fileName;
 }
 
@@ -2415,16 +2375,7 @@ export async function downloadCodReportAsJpg(payload: CodReportJpgPayload): Prom
 
   const safeFilter = payload.filterLabel.replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_+|_+$/g, '').toUpperCase();
   const fileName = `COD_${safeFilter || payload.year}.jpg`;
-  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.95));
-  if (!blob) throw new Error('Gagal membuat file JPG');
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = fileName;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+  await exportCanvasToJpg(canvas, fileName, 0.94);
   return fileName;
 }
 
@@ -2766,16 +2717,7 @@ export async function downloadDetailReportAsJpg(
   const safeTitle = payload.title.replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_+|_+$/g, '').toUpperCase();
   const safePeriod = payload.periodLabel.replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_+|_+$/g, '').toUpperCase();
   const fileName = `RINCIAN_${safeTitle || 'DETAIL'}_${safePeriod || 'TIKI'}.jpg`;
-  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.95));
-  if (!blob) throw new Error('Gagal membuat file JPG');
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = fileName;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+  await exportCanvasToJpg(canvas, fileName, 0.94);
   return fileName;
 }
 
